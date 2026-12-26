@@ -6,6 +6,7 @@ import {
   LogIn,
   LogOut,
   Menu,
+  Pencil,
   Search,
   ThumbsUp,
   Upload,
@@ -13,18 +14,20 @@ import {
   Video,
 } from 'lucide-react';
 import { SidebarRoute, VideoItem } from '../types';
-import { getInitials } from '../utils/formatters';
+import { UserAvatar } from './UserAvatar';
 
 interface TopBarProps {
   searchQuery: string;
   currentUser: SupabaseUser | null;
   displayName: string;
+  currentAvatarUrl?: string;
   recentVideos: VideoItem[];
   onSearchChange: (q: string) => void;
   onSearchSubmit: (q: string) => void;
   onToggleSidebar: () => void;
   onGoHome: () => void;
   onOpenUpload: () => void;
+  onOpenEditProfile: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onSignOut: () => void;
   onOpenVideo: (videoId: string) => void;
@@ -35,12 +38,14 @@ export const TopBar: React.FC<TopBarProps> = ({
   searchQuery,
   currentUser,
   displayName,
+  currentAvatarUrl,
   recentVideos,
   onSearchChange,
   onSearchSubmit,
   onToggleSidebar,
   onGoHome,
   onOpenUpload,
+  onOpenEditProfile,
   onOpenAuth,
   onSignOut,
   onOpenVideo,
@@ -70,7 +75,6 @@ export const TopBar: React.FC<TopBarProps> = ({
     onSearchSubmit(searchQuery);
   };
 
-  const userInitials = getInitials(displayName);
   const notifItems = recentVideos.slice(0, 5);
   const unreadCount = notifSeen ? 0 : notifItems.length;
 
@@ -213,17 +217,25 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
               aria-label="Menú de cuenta"
               title={displayName}
-              className="w-[28px] h-[28px] rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[11px] font-bold shrink-0 hover:opacity-90 transition-opacity"
+              className="rounded-[2px] shrink-0 hover:opacity-90 transition-opacity"
             >
-              {userInitials}
+              <UserAvatar
+                name={displayName}
+                avatarUrl={currentAvatarUrl}
+                sizeClass="w-[28px] h-[28px]"
+                textClass="text-[11px]"
+              />
             </button>
 
             {showAccount && (
               <div className="absolute right-0 mt-1 w-[235px] bg-white border border-[#ccc] shadow-[0_2px_8px_rgba(0,0,0,0.18)] z-50">
                 <div className="px-3 py-2.5 border-b border-[#e8e8e8] flex items-center gap-2.5 bg-[#fafafa]">
-                  <div className="w-9 h-9 rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[13px] font-bold shrink-0">
-                    {userInitials}
-                  </div>
+                  <UserAvatar
+                    name={displayName}
+                    avatarUrl={currentAvatarUrl}
+                    sizeClass="w-9 h-9"
+                    textClass="text-[13px]"
+                  />
                   <div className="min-w-0">
                     <div className="text-[12px] font-bold text-[#222] truncate">{displayName}</div>
                     <div className="text-[11px] text-[#767676] truncate">
@@ -242,6 +254,17 @@ export const TopBar: React.FC<TopBarProps> = ({
                   >
                     <User className="w-3.5 h-3.5 text-[#666]" />
                     Mi canal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAccount(false);
+                      onOpenEditProfile();
+                    }}
+                    className="w-full px-3 py-2 text-left text-[12px] text-[#333] hover:bg-[#f0f0f0] flex items-center gap-2"
+                  >
+                    <Pencil className="w-3.5 h-3.5 text-[#666]" />
+                    Editar canal y foto
                   </button>
                   <button
                     type="button"

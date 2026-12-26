@@ -12,13 +12,15 @@ import {
   ThumbsUp,
   User,
 } from 'lucide-react';
-import { SidebarRoute, SubscriptionItem } from '../types';
+import { ProfileInfo, SidebarRoute, SubscriptionItem } from '../types';
+import { UserAvatar } from './UserAvatar';
 
 interface SidebarProps {
   activeRoute: SidebarRoute;
   activeChannelId: string | null;
   isSignedIn: boolean;
   subscriptions: SubscriptionItem[];
+  profilesMap: Record<string, ProfileInfo>;
   isOpen: boolean;
   isOverlay: boolean;
   onNavigate: (route: SidebarRoute) => void;
@@ -31,6 +33,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeChannelId,
   isSignedIn,
   subscriptions,
+  profilesMap,
   isOpen,
   isOverlay,
   onNavigate,
@@ -144,25 +147,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
             </p>
           ) : (
             subscriptions.map((sub) => {
+              const subProfile = profilesMap[sub.channelId];
               const isActive = activeRoute === 'channel_view' && activeChannelId === sub.channelId;
               return (
                 <button
                   key={sub.channelId}
                   type="button"
-                  onClick={() => handleChannelClick(sub.channelId, sub.channelName)}
+                  onClick={() =>
+                    handleChannelClick(sub.channelId, subProfile?.displayName || sub.channelName)
+                  }
                   className={`w-full h-[28px] px-3 flex items-center gap-2.5 text-[12px] transition-colors text-left ${
                     isActive
                       ? 'bg-[#ffcc00] text-[#1a1a1a] font-bold'
                       : 'text-[#444] hover:bg-[#444] hover:text-white'
                   }`}
                 >
-                  <span
-                    className="w-[18px] h-[18px] rounded-[1px] flex items-center justify-center text-[8px] font-bold shrink-0 text-[#ffcc00]"
-                    style={{ backgroundColor: sub.avatarBg }}
-                  >
-                    {sub.initials}
-                  </span>
-                  <span className="truncate">{sub.channelName}</span>
+                  <UserAvatar
+                    name={subProfile?.displayName || sub.channelName}
+                    avatarUrl={subProfile?.avatarUrl || sub.avatarUrl}
+                    sizeClass="w-[18px] h-[18px]"
+                    textClass="text-[8px]"
+                    bgColor={sub.avatarBg}
+                    fgColor="#ffcc00"
+                    bordered={false}
+                  />
+                  <span className="truncate">{subProfile?.displayName || sub.channelName}</span>
                 </button>
               );
             })

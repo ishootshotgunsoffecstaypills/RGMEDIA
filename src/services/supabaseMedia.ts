@@ -10,8 +10,16 @@ import {
   STORAGE_BUCKETS,
   supabase,
 } from '../lib/supabase';
-import { CommentItem, SubscriptionItem, VideoCategory, VideoItem } from '../types';
+import { CommentItem, ProfileInfo, SubscriptionItem, VideoCategory, VideoItem } from '../types';
 import { getInitials, parseDurationToSeconds } from '../utils/formatters';
+
+interface SupabaseProfileRow {
+  id: string;
+  display_name: string | null;
+  description: string | null;
+  avatar_url: string | null;
+  avatar_color: string | null;
+}
 
 export interface SupabaseVideoRow {
   id: string;
@@ -115,6 +123,7 @@ function mapVideoRow(row: SupabaseVideoRow): VideoItem {
 function mapCommentRow(row: SupabaseCommentRow): CommentItem {
   return {
     id: row.id,
+    authorId: row.user_id || undefined,
     author: row.author_name,
     avatarBg: '#2b2b2b',
     avatarFg: '#ffcc00',
@@ -124,6 +133,110 @@ function mapCommentRow(row: SupabaseCommentRow): CommentItem {
     text: row.body,
     likes: Number(row.likes_count || 0),
   };
+}
+
+function mapProfileRow(row: SupabaseProfileRow): ProfileInfo {
+  return {
+    id: row.id,
+    displayName: row.display_name?.trim() || 'Usuario R&G',
+    description: row.description || '',
+    avatarUrl: sanitizeMediaUrl(row.avatar_url),
+    avatarColor: row.avatar_color || '#ffcc00',
+  };
+}
+
+export async function fetchProfilesMap(): Promise<Record<string, ProfileInfo>> {
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, display_name, description, avatar_url, avatar_color');
+
+  if (error || !data) {
+    // Fallback if description/avatar_url columns haven't been added via SQL yet
+    const fallbackRes = await supabase
+      .from('profiles')
+      .select('id, display_name, avatar_color');
+    if (fallbackRes.error || !fallbackRes.data) return {};
+    const map: Record<string, ProfileInfo> = {};
+    for (const row of fallbackRes.data as Array<{
+      id: string;
+      display_name: string | null;
+      avatar_color: string | null;
+    }>) {
+      map[row.id] = {
+        id: row.id,
+        displayName: row.display_name?.trim() || 'Usuario R&G',
+        description: '',
+        avatarColor: row.avatar_color || '#ffcc00',
+      };
+    }
+    return map;
+  }
+
+  const map: Record<string, ProfileInfo> = {};
+  for (const row of data as SupabaseProfileRow[]) {
+    map[row.id] = mapProfileRow(row);
+  }
+  return map;
+}
+
+export async function uploadProfileAvatar(userId: string, file: File): Promise<string> {
+  const err = validateThumbnailFile(file);
+  if (err) throw new Error(err);
+
+  // Store inside user's own folder in 'thumbnails' bucket so existing RLS allows upload
+  const safePath = buildSafeStoragePath(userId, file, 'jpg');
+  const avatarPath = safePath.replace('/', '/avatar-');
+
+  const { error: uploadErr } = await supabase.storage
+    .from(STORAGE_BUCKETS.thumbnails)
+    .upload(avatarPath, file, {
+      contentType: file.type,
+      upsert: false,
+    });
+
+  if (uploadErr) {
+    throw new Error(`Error al subir la foto de perfil: ${uploadErr.message}`);
+  }
+
+  const { data } = supabase.storage.from(STORAGE_BUCKETS.thumbnails).getPublicUrl(avatarPath);
+  return data.publicUrl;
+}
+
+export async function updateChannelProfile(params: {
+  userId: string;
+  displayName: string;
+  description: string;
+  avatarUrl: string | null;
+}): Promise<ProfileInfo> {
+  const cleanName = params.displayName.trim().slice(0, 60) || 'Usuario R&G';
+  const cleanDesc = params.description.trim().slice(0, 500);
+  const safeAvatar = params.avatarUrl ? sanitizeMediaUrl(params.avatarUrl) || null : null;
+
+  const { data, error } = await supabase
+    .from('profiles')
+    .upsert(
+      {
+        id: params.userId,
+        display_name: cleanName,
+        description: cleanDesc,
+        avatar_url: safeAvatar,
+        avatar_color: '#ffcc00',
+      },
+      { onConflict: 'id' }
+    )
+    .select('id, display_name, description, avatar_url, avatar_color')
+    .single();
+
+  if (error) {
+    throw new Error(
+      `No se pudo guardar el perfil. Si aún no actualizaste la tabla "profiles", ejecuta el SQL actualizado. (${error.message})`
+    );
+  }
+
+  // Keep auth user_metadata display_name in sync silently
+  supabase.auth.updateUser({ data: { display_name: cleanName } }).catch(() => {});
+
+  return mapProfileRow(data as SupabaseProfileRow);
 }
 
 export async function ensureUserProfile(user: User, displayName?: string): Promise<void> {

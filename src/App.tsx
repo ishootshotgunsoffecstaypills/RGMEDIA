@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
 import { AuthModal } from './components/AuthModal';
+import { EditProfileModal } from './components/EditProfileModal';
 import { HomeFeed } from './components/HomeFeed';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -11,6 +12,7 @@ import {
   ensureUserProfile,
   fetchChannelSubscriberCount,
   fetchCommentsForVideo,
+  fetchProfilesMap,
   fetchUserReactions,
   fetchUserSubscriptions,
   fetchVideosFromSupabase,
@@ -19,7 +21,14 @@ import {
   setVideoReaction,
   toggleSubscriptionInSupabase,
 } from './services/supabaseMedia';
-import { CommentItem, SidebarRoute, SubscriptionItem, UserState, VideoItem } from './types';
+import {
+  CommentItem,
+  ProfileInfo,
+  SidebarRoute,
+  SubscriptionItem,
+  UserState,
+  VideoItem,
+} from './types';
 
 const STORAGE_KEY = 'rg_media_user_prefs_v2';
 
@@ -51,6 +60,7 @@ function loadInitialState(): UserState {
 export default function App() {
   const [userState, setUserState] = useState<UserState>(loadInitialState);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [profilesMap, setProfilesMap] = useState<Record<string, ProfileInfo>>({});
   const [videos, setVideos] = useState<VideoItem[]>([]);
   const [loadingVideos, setLoadingVideos] = useState<boolean>(true);
   const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
@@ -65,19 +75,28 @@ export default function App() {
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [overlaySidebarOpen, setOverlaySidebarOpen] = useState(false);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const displayName = useMemo(() => {
-    if (!authUser) return '';
-    return (
-      (authUser.user_metadata?.display_name as string | undefined)?.trim() ||
-      authUser.email?.split('@')[0] ||
-      'Usuario R&G'
-    );
-  }, [authUser]);
+  const currentProfile = useMemo<ProfileInfo | null>(() => {
+    if (!authUser) return null;
+    const saved = profilesMap[authUser.id];
+    if (saved) return saved;
+    return {
+      id: authUser.id,
+      displayName:
+        (authUser.user_metadata?.display_name as string | undefined)?.trim() ||
+        authUser.email?.split('@')[0] ||
+        'Usuario R&G',
+      description: '',
+      avatarColor: '#ffcc00',
+    };
+  }, [authUser, profilesMap]);
+
+  const displayName = currentProfile?.displayName || '';
 
   const subscribedChannelIds = useMemo(
     () => subscriptions.map((s) => s.channelId),
@@ -114,9 +133,10 @@ export default function App() {
 
   const loadSignedInUserData = async (user: User) => {
     await ensureUserProfile(user);
-    const [reactions, subs] = await Promise.all([
+    const [reactions, subs, pMap] = await Promise.all([
       fetchUserReactions(user.id),
       fetchUserSubscriptions(user.id),
+      fetchProfilesMap(),
     ]);
     setUserState((prev) => ({
       ...prev,
@@ -124,6 +144,7 @@ export default function App() {
       dislikedVideoIds: reactions.dislikedIds,
     }));
     setSubscriptions(subs);
+    setProfilesMap(pMap);
   };
 
   // Listen to Supabase Auth session
@@ -154,12 +175,18 @@ export default function App() {
     };
   }, []);
 
-  // Load 100% real videos from Supabase
+  const refreshProfiles = async () => {
+    const map = await fetchProfilesMap();
+    setProfilesMap(map);
+  };
+
+  // Load 100% real videos and profiles from Supabase
   const refreshVideos = async () => {
     setLoadingVideos(true);
-    const result = await fetchVideosFromSupabase();
+    const [result, pMap] = await Promise.all([fetchVideosFromSupabase(), fetchProfilesMap()]);
     setSchemaReady(result.schemaReady);
     setVideos(result.schemaReady ? result.videos : []);
+    setProfilesMap(pMap);
     setLoadingVideos(false);
   };
 
@@ -433,6 +460,15 @@ export default function App() {
     showToast('Historial borrado.');
   };
 
+  const handleProfileSaved = (updated: ProfileInfo) => {
+    setProfilesMap((prev) => ({ ...prev, [updated.id]: updated }));
+    setVideos((prev) =>
+      prev.map((v) => (v.authorId === updated.id ? { ...v, authorName: updated.displayName } : v))
+    );
+    showToast('Canal actualizado correctamente.');
+    refreshProfiles();
+  };
+
   const isWatchPage = Boolean(activeVideo);
 
   return (
@@ -441,12 +477,14 @@ export default function App() {
         searchQuery={searchQuery}
         currentUser={authUser}
         displayName={displayName}
+        currentAvatarUrl={currentProfile?.avatarUrl}
         recentVideos={videos}
         onSearchChange={setSearchQuery}
         onSearchSubmit={handleSearchSubmit}
         onToggleSidebar={handleToggleSidebar}
         onGoHome={handleGoHome}
         onOpenUpload={() => setUploadOpen(true)}
+        onOpenEditProfile={() => setEditProfileOpen(true)}
         onOpenAuth={handleOpenAuth}
         onSignOut={handleSignOut}
         onOpenVideo={handleOpenVideo}
@@ -459,6 +497,7 @@ export default function App() {
           activeChannelId={activeChannelId}
           isSignedIn={Boolean(authUser)}
           subscriptions={subscriptions}
+          profilesMap={profilesMap}
           isOpen={desktopSidebarOpen}
           isOverlay={false}
           onNavigate={handleNavigate}
@@ -472,6 +511,7 @@ export default function App() {
         activeChannelId={activeChannelId}
         isSignedIn={Boolean(authUser)}
         subscriptions={subscriptions}
+        profilesMap={profilesMap}
         isOpen={overlaySidebarOpen}
         isOverlay={true}
         onNavigate={handleNavigate}
@@ -506,6 +546,7 @@ export default function App() {
             allVideos={videos}
             currentUserId={authUser?.id ?? null}
             currentUserName={displayName}
+            profilesMap={profilesMap}
             subscribedChannelIds={subscribedChannelIds}
             channelSubscriberCount={channelSubCount}
             likedVideoIds={userState.likedVideoIds}
@@ -537,6 +578,7 @@ export default function App() {
               activeChannelName={activeChannelName}
               currentUserId={authUser?.id ?? null}
               currentUserName={displayName}
+              profilesMap={profilesMap}
               searchQuery={searchQuery}
               allVideos={videos}
               loading={loadingVideos}
@@ -550,6 +592,7 @@ export default function App() {
               onToggleSubscribe={handleToggleSubscribe}
               onClearHistory={handleClearHistory}
               onOpenUpload={() => setUploadOpen(true)}
+              onOpenEditProfile={() => setEditProfileOpen(true)}
               onRequireAuth={() => handleOpenAuth('login')}
             />
           </div>
@@ -562,6 +605,16 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         onSuccess={showToast}
       />
+
+      {authUser && currentProfile && (
+        <EditProfileModal
+          isOpen={editProfileOpen}
+          userId={authUser.id}
+          profile={currentProfile}
+          onClose={() => setEditProfileOpen(false)}
+          onSaved={handleProfileSaved}
+        />
+      )}
 
       <UploadModal
         isOpen={uploadOpen}

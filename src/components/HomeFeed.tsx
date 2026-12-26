@@ -7,14 +7,16 @@ import {
   Gamepad2,
   History,
   Music,
+  Pencil,
   Search,
   Telescope,
   ThumbsUp,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { SidebarRoute, VideoItem } from '../types';
-import { formatViews, getInitials } from '../utils/formatters';
+import { ProfileInfo, SidebarRoute, VideoItem } from '../types';
+import { formatViews } from '../utils/formatters';
+import { UserAvatar } from './UserAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
 
 interface HomeFeedProps {
@@ -23,6 +25,7 @@ interface HomeFeedProps {
   activeChannelName: string | null;
   currentUserId: string | null;
   currentUserName: string;
+  profilesMap: Record<string, ProfileInfo>;
   searchQuery: string;
   allVideos: VideoItem[];
   loading: boolean;
@@ -36,16 +39,25 @@ interface HomeFeedProps {
   onToggleSubscribe: (channelId: string, channelName: string) => void;
   onClearHistory: () => void;
   onOpenUpload: () => void;
+  onOpenEditProfile: () => void;
   onRequireAuth: () => void;
 }
 
 const VideoGridCard: React.FC<{
   video: VideoItem;
+  authorDisplayName: string;
   isWatchLater: boolean;
   onOpenVideo: (videoId: string) => void;
   onSelectChannel: (channelId: string, channelName: string) => void;
   onToggleWatchLater: (e: React.MouseEvent, videoId: string) => void;
-}> = ({ video, isWatchLater, onOpenVideo, onSelectChannel, onToggleWatchLater }) => {
+}> = ({
+  video,
+  authorDisplayName,
+  isWatchLater,
+  onOpenVideo,
+  onSelectChannel,
+  onToggleWatchLater,
+}) => {
   return (
     <article className="group flex flex-col min-w-0">
       <VideoThumbnail
@@ -67,10 +79,10 @@ const VideoGridCard: React.FC<{
 
         <button
           type="button"
-          onClick={() => onSelectChannel(video.authorId, video.authorName)}
+          onClick={() => onSelectChannel(video.authorId, authorDisplayName)}
           className="mt-1 flex items-center gap-1 text-[11px] text-[#767676] hover:text-[#222] text-left truncate max-w-full"
         >
-          <span className="truncate">{video.authorName}</span>
+          <span className="truncate">{authorDisplayName}</span>
         </button>
 
         <div className="text-[11px] text-[#767676] leading-[1.35] truncate tabular-nums">
@@ -89,6 +101,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   activeChannelName,
   currentUserId,
   currentUserName,
+  profilesMap,
   searchQuery,
   allVideos,
   loading,
@@ -102,6 +115,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   onToggleSubscribe,
   onClearHistory,
   onOpenUpload,
+  onOpenEditProfile,
   onRequireAuth,
 }) => {
   const [expandedShelf, setExpandedShelf] = useState<string | null>(null);
@@ -148,6 +162,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             <VideoGridCard
               key={video.id}
               video={video}
+              authorDisplayName={profilesMap[video.authorId]?.displayName || video.authorName}
               isWatchLater={watchLaterIds.includes(video.id)}
               onOpenVideo={onOpenVideo}
               onSelectChannel={onSelectChannel}
@@ -255,10 +270,12 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     }
 
     const targetId = isMine ? currentUserId! : activeChannelId!;
+    const targetProfile = profilesMap[targetId];
     const channelVideos = allVideos.filter((v) => v.authorId === targetId);
-    const displayChannelName = isMine
-      ? currentUserName
-      : activeChannelName || channelVideos[0]?.authorName || 'Canal R&G';
+    const displayChannelName =
+      targetProfile?.displayName ||
+      (isMine ? currentUserName : activeChannelName || channelVideos[0]?.authorName || 'Canal R&G');
+    const channelDescription = targetProfile?.description || '';
     const isSubscribed = subscribedChannelIds.includes(targetId);
     const isOwnViewedChannel = Boolean(currentUserId && currentUserId === targetId);
 
@@ -268,12 +285,17 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           <div className="h-[110px] sm:h-[130px] w-full bg-gradient-to-r from-[#222] via-[#3a3210] to-[#111] flex items-end px-5 pb-3" />
 
           <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-4 border-b border-[#e2e2e2]">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[18px] font-bold shrink-0">
-                {getInitials(displayChannelName)}
-              </div>
-              <div>
-                <h1 className="text-[19px] font-normal text-[#222]">{displayChannelName}</h1>
+            <div className="flex items-center gap-3 min-w-0">
+              <UserAvatar
+                name={displayChannelName}
+                avatarUrl={targetProfile?.avatarUrl}
+                sizeClass="w-14 h-14"
+                textClass="text-[20px]"
+              />
+              <div className="min-w-0">
+                <h1 className="text-[19px] font-normal text-[#222] truncate">
+                  {displayChannelName}
+                </h1>
                 <p className="text-[12px] text-[#767676] tabular-nums">
                   {channelVideos.length} video{channelVideos.length === 1 ? '' : 's'}
                 </p>
@@ -281,13 +303,23 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             </div>
 
             {isOwnViewedChannel ? (
-              <button
-                type="button"
-                onClick={onOpenUpload}
-                className="px-3.5 py-1.5 bg-[#ffcc00] hover:bg-[#f0b400] border border-[#e0a800] text-[#1a1a1a] text-[12px] font-bold rounded-[2px]"
-              >
-                Subir video
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onOpenEditProfile}
+                  className="rg-classic-btn px-3 py-1.5 text-[12px] font-medium rounded-[2px] flex items-center gap-1.5"
+                >
+                  <Pencil className="w-3.5 h-3.5 text-[#555]" />
+                  Editar canal
+                </button>
+                <button
+                  type="button"
+                  onClick={onOpenUpload}
+                  className="px-3.5 py-1.5 bg-[#ffcc00] hover:bg-[#f0b400] border border-[#e0a800] text-[#1a1a1a] text-[12px] font-bold rounded-[2px]"
+                >
+                  Subir video
+                </button>
+              </div>
             ) : (
               <button
                 type="button"
@@ -299,6 +331,33 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 }`}
               >
                 {isSubscribed ? 'Suscrito' : 'Suscribirse'}
+              </button>
+            )}
+          </div>
+
+          {/* Channel Description */}
+          <div className="px-5 py-3 border-b border-[#eee] bg-[#fafafa] flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 max-w-3xl">
+              <h2 className="text-[11px] font-bold text-[#767676] mb-1">DESCRIPCIÓN DEL CANAL</h2>
+              {channelDescription ? (
+                <p className="text-[13px] text-[#333] whitespace-pre-line leading-relaxed">
+                  {channelDescription}
+                </p>
+              ) : (
+                <p className="text-[12px] text-[#767676]">
+                  {isOwnViewedChannel
+                    ? 'Aún no has escrito una descripción para tu canal.'
+                    : 'Este canal aún no tiene descripción.'}
+                </p>
+              )}
+            </div>
+            {isOwnViewedChannel && !channelDescription && (
+              <button
+                type="button"
+                onClick={onOpenEditProfile}
+                className="text-[12px] font-bold text-[#167ac6] hover:underline shrink-0"
+              >
+                Añadir descripción
               </button>
             )}
           </div>
@@ -326,6 +385,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   <VideoGridCard
                     key={v.id}
                     video={v}
+                    authorDisplayName={profilesMap[v.authorId]?.displayName || v.authorName}
                     isWatchLater={watchLaterIds.includes(v.id)}
                     onOpenVideo={onOpenVideo}
                     onSelectChannel={onSelectChannel}
@@ -487,10 +547,15 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-[#767676] tabular-nums">
                     <button
                       type="button"
-                      onClick={() => onSelectChannel(video.authorId, video.authorName)}
+                      onClick={() =>
+                        onSelectChannel(
+                          video.authorId,
+                          profilesMap[video.authorId]?.displayName || video.authorName
+                        )
+                      }
                       className="hover:text-[#222] font-medium"
                     >
-                      {video.authorName}
+                      {profilesMap[video.authorId]?.displayName || video.authorName}
                     </button>
                     <span aria-hidden="true">·</span>
                     <span>{formatViews(video.views)} vistas</span>
@@ -512,6 +577,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               <VideoGridCard
                 key={video.id}
                 video={video}
+                authorDisplayName={profilesMap[video.authorId]?.displayName || video.authorName}
                 isWatchLater={watchLaterIds.includes(video.id)}
                 onOpenVideo={onOpenVideo}
                 onSelectChannel={onSelectChannel}

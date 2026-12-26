@@ -9,9 +9,10 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
-import { CommentItem, PlaylistItem, VideoItem, WatchTab } from '../types';
-import { formatSubscribers, formatViews, getInitials } from '../utils/formatters';
+import { CommentItem, PlaylistItem, ProfileInfo, VideoItem, WatchTab } from '../types';
+import { formatSubscribers, formatViews } from '../utils/formatters';
 import { ClassicPlayer } from './ClassicPlayer';
+import { UserAvatar } from './UserAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
 
 interface WatchViewProps {
@@ -19,6 +20,7 @@ interface WatchViewProps {
   allVideos: VideoItem[];
   currentUserId: string | null;
   currentUserName: string;
+  profilesMap: Record<string, ProfileInfo>;
   subscribedChannelIds: string[];
   channelSubscriberCount: number;
   likedVideoIds: string[];
@@ -46,6 +48,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   allVideos,
   currentUserId,
   currentUserName,
+  profilesMap,
   subscribedChannelIds,
   channelSubscriberCount,
   likedVideoIds,
@@ -191,27 +194,51 @@ export const WatchView: React.FC<WatchViewProps> = ({
               <div className="flex items-start gap-2.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => onSelectChannel(video.authorId, video.authorName)}
-                  className="w-[48px] h-[48px] rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[17px] font-bold shrink-0 hover:opacity-90"
-                  aria-label={`Ir al canal ${video.authorName}`}
+                  onClick={() =>
+                    onSelectChannel(
+                      video.authorId,
+                      profilesMap[video.authorId]?.displayName || video.authorName
+                    )
+                  }
+                  className="rounded-[2px] shrink-0 hover:opacity-90"
+                  aria-label={`Ir al canal ${
+                    profilesMap[video.authorId]?.displayName || video.authorName
+                  }`}
                 >
-                  {getInitials(video.authorName)}
+                  <UserAvatar
+                    name={profilesMap[video.authorId]?.displayName || video.authorName}
+                    avatarUrl={profilesMap[video.authorId]?.avatarUrl}
+                    sizeClass="w-[48px] h-[48px]"
+                    textClass="text-[17px]"
+                  />
                 </button>
 
                 <div className="min-w-0">
                   <button
                     type="button"
-                    onClick={() => onSelectChannel(video.authorId, video.authorName)}
+                    onClick={() =>
+                      onSelectChannel(
+                        video.authorId,
+                        profilesMap[video.authorId]?.displayName || video.authorName
+                      )
+                    }
                     className="flex items-center gap-1 text-[13px] font-bold text-[#333] hover:text-[#167ac6]"
                   >
-                    <span className="truncate">{video.authorName}</span>
+                    <span className="truncate">
+                      {profilesMap[video.authorId]?.displayName || video.authorName}
+                    </span>
                   </button>
 
                   {!isOwnVideo && (
                     <div className="mt-1 flex items-center">
                       <button
                         type="button"
-                        onClick={() => onToggleSubscribe(video.authorId, video.authorName)}
+                        onClick={() =>
+                          onToggleSubscribe(
+                            video.authorId,
+                            profilesMap[video.authorId]?.displayName || video.authorName
+                          )
+                        }
                         className={`h-[24px] px-2.5 text-[11px] font-medium flex items-center gap-1.5 rounded-l-[2px] transition-colors ${
                           isSubscribed
                             ? 'bg-[#e6e6e6] hover:bg-[#dadada] text-[#555] border border-[#ccc]'
@@ -483,9 +510,12 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
             {currentUserId ? (
               <form onSubmit={handlePostComment} className="mt-3.5 mb-4 flex items-start gap-2.5">
-                <div className="w-[40px] h-[40px] rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[13px] font-bold shrink-0">
-                  {getInitials(currentUserName)}
-                </div>
+                <UserAvatar
+                  name={currentUserName}
+                  avatarUrl={currentUserId ? profilesMap[currentUserId]?.avatarUrl : undefined}
+                  sizeClass="w-[40px] h-[40px]"
+                  textClass="text-[13px]"
+                />
                 <div className="flex-1 min-w-0">
                   <textarea
                     rows={commentFocused || commentText ? 3 : 2}
@@ -542,15 +572,20 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   const likeCount = c.likes + (vote === 'like' ? 1 : 0);
                   return (
                     <article key={c.id} className="flex items-start gap-2.5">
-                      <div
-                        className="w-[38px] h-[38px] rounded-[2px] flex items-center justify-center text-[12px] font-bold shrink-0"
-                        style={{ backgroundColor: c.avatarBg, color: c.avatarFg || '#ffcc00' }}
-                      >
-                        {c.initials}
-                      </div>
+                      <UserAvatar
+                        name={(c.authorId && profilesMap[c.authorId]?.displayName) || c.author}
+                        avatarUrl={(c.authorId && profilesMap[c.authorId]?.avatarUrl) || c.avatarUrl}
+                        sizeClass="w-[38px] h-[38px]"
+                        textClass="text-[12px]"
+                        bgColor={c.avatarBg}
+                        fgColor={c.avatarFg || '#ffcc00'}
+                        bordered={false}
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 text-[12px]">
-                          <span className="font-bold text-[#167ac6]">{c.author}</span>
+                          <span className="font-bold text-[#167ac6]">
+                            {(c.authorId && profilesMap[c.authorId]?.displayName) || c.author}
+                          </span>
                           <span className="text-[#767676] text-[11px]">{c.dateLabel}</span>
                         </div>
                         <p className="mt-0.5 text-[13px] text-[#222] leading-[1.4]">{c.text}</p>
@@ -637,10 +672,15 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => onSelectChannel(rec.authorId, rec.authorName)}
+                      onClick={() =>
+                        onSelectChannel(
+                          rec.authorId,
+                          profilesMap[rec.authorId]?.displayName || rec.authorName
+                        )
+                      }
                       className="mt-0.5 block text-[11px] text-[#767676] hover:text-[#222] truncate max-w-full text-left"
                     >
-                      por {rec.authorName}
+                      por {profilesMap[rec.authorId]?.displayName || rec.authorName}
                     </button>
                     <div className="text-[11px] text-[#767676] tabular-nums">
                       {formatViews(rec.views)} vistas
