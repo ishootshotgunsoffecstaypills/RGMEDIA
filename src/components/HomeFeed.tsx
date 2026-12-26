@@ -179,7 +179,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               <Upload className="w-6 h-6" />
             </div>
             <h1 className="text-[18px] font-bold text-[#222] mb-2">
-              Aún no hay videos subidos. ¡Sé el primero en subir uno!
+              No hay videos todavía
             </h1>
             <p className="text-[13px] text-[#767676] max-w-md mb-5">
               Los videos y miniaturas que subas se guardarán en Supabase y aparecerán aquí para
@@ -352,7 +352,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       pageTitle = 'Tendencias';
       pageIcon = <Flame className="w-4 h-4 text-[#d99b00]" />;
       filteredVideos = [...allVideos].sort((a, b) => b.views - a.views);
-      emptyText = 'Aún no hay videos subidos. ¡Sé el primero en subir uno!';
+      emptyText = 'No hay videos todavía.';
       break;
     case 'subscriptions':
       pageTitle = 'Suscripciones';

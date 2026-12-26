@@ -71,7 +71,7 @@ export const ClassicPlayer: React.FC<ClassicPlayerProps> = ({
     }
   }, [video.id, video.durationSeconds, hasRealVideo]);
 
-  // Simulated timer tick only when playing a sample video without real MP4/WebM file
+  // Fallback timer only if a video record has no playable videoUrl
   useEffect(() => {
     if (hasRealVideo || !isPlaying) return;
     const timer = window.setInterval(() => {
