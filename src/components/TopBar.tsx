@@ -14,6 +14,7 @@ import {
   Video,
 } from 'lucide-react';
 import { SidebarRoute, VideoItem } from '../types';
+import { ChannelBadges } from './ChannelBadges';
 import { UserAvatar } from './UserAvatar';
 
 interface TopBarProps {
@@ -21,6 +22,8 @@ interface TopBarProps {
   currentUser: SupabaseUser | null;
   displayName: string;
   currentAvatarUrl?: string;
+  isVerified?: boolean;
+  isAdmin?: boolean;
   recentVideos: VideoItem[];
   onSearchChange: (q: string) => void;
   onSearchSubmit: (q: string) => void;
@@ -39,6 +42,8 @@ export const TopBar: React.FC<TopBarProps> = ({
   currentUser,
   displayName,
   currentAvatarUrl,
+  isVerified,
+  isAdmin,
   recentVideos,
   onSearchChange,
   onSearchSubmit,
@@ -237,7 +242,12 @@ export const TopBar: React.FC<TopBarProps> = ({
                     textClass="text-[13px]"
                   />
                   <div className="min-w-0">
-                    <div className="text-[12px] font-bold text-[#222] truncate">{displayName}</div>
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span className="text-[12px] font-bold text-[#222] truncate">
+                        {displayName}
+                      </span>
+                      <ChannelBadges isVerified={isVerified} isAdmin={isAdmin} size="sm" />
+                    </div>
                     <div className="text-[11px] text-[#767676] truncate">
                       {currentUser.email || 'Cuenta conectada'}
                     </div>

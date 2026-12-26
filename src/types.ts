@@ -14,6 +14,8 @@ export interface ProfileInfo {
   description: string;
   avatarUrl?: string;
   avatarColor: string;
+  isAdmin: boolean;
+  isVerified: boolean;
 }
 
 export interface SubscriptionItem {
@@ -86,7 +88,8 @@ export type SidebarRoute =
   | 'category_cinema'
   | 'category_science'
   | 'channel_view'
-  | 'search';
+  | 'search'
+  | 'admin_panel';
 
 export type WatchTab = 'about' | 'addTo' | 'share' | 'more';
 

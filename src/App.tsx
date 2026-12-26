@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from '@supabase/supabase-js';
+import { AdminPanel } from './components/AdminPanel';
 import { AuthModal } from './components/AuthModal';
+import { ConfirmActionModal } from './components/ConfirmActionModal';
 import { EditProfileModal } from './components/EditProfileModal';
 import { HomeFeed } from './components/HomeFeed';
 import { Sidebar } from './components/Sidebar';
@@ -9,6 +11,8 @@ import { UploadModal } from './components/UploadModal';
 import { WatchView } from './components/WatchView';
 import { supabase } from './lib/supabase';
 import {
+  deleteChannelAsAdmin,
+  deleteVideoAsAdmin,
   ensureUserProfile,
   fetchChannelSubscriberCount,
   fetchCommentsForVideo,
@@ -18,6 +22,7 @@ import {
   fetchVideosFromSupabase,
   incrementVideoViews,
   postCommentToSupabase,
+  setChannelVerifiedAsAdmin,
   setVideoReaction,
   toggleSubscriptionInSupabase,
 } from './services/supabaseMedia';
@@ -78,6 +83,8 @@ export default function App() {
   const [editProfileOpen, setEditProfileOpen] = useState(false);
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [authModalMode, setAuthModalMode] = useState<'login' | 'register'>('login');
+  const [videoToDelete, setVideoToDelete] = useState<VideoItem | null>(null);
+  const [deletingVideo, setDeletingVideo] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -93,9 +100,12 @@ export default function App() {
         'Usuario R&G',
       description: '',
       avatarColor: '#ffcc00',
+      isAdmin: false,
+      isVerified: false,
     };
   }, [authUser, profilesMap]);
 
+  const isAdmin = Boolean(currentProfile?.isAdmin);
   const displayName = currentProfile?.displayName || '';
 
   const subscribedChannelIds = useMemo(
@@ -469,6 +479,69 @@ export default function App() {
     refreshProfiles();
   };
 
+  const handleConfirmDeleteVideo = async () => {
+    if (!videoToDelete || !isAdmin) return;
+    setDeletingVideo(true);
+    try {
+      await deleteVideoAsAdmin(videoToDelete.id);
+      setVideos((prev) => prev.filter((v) => v.id !== videoToDelete.id));
+      if (activeVideoId === videoToDelete.id) {
+        setActiveVideoId(null);
+        setRoute('home');
+      }
+      setVideoToDelete(null);
+      showToast('Video eliminado por administración.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo eliminar el video.');
+    } finally {
+      setDeletingVideo(false);
+    }
+  };
+
+  const handleAdminToggleVerified = async (targetUserId: string, nextVerified: boolean) => {
+    if (!isAdmin) return;
+    try {
+      const result = await setChannelVerifiedAsAdmin(targetUserId, nextVerified);
+      setProfilesMap((prev) => {
+        const existing = prev[targetUserId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [targetUserId]: { ...existing, isVerified: result },
+        };
+      });
+      showToast(
+        result
+          ? 'Insignia de verificado asignada al canal.'
+          : 'Insignia de verificado retirada del canal.'
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo cambiar el estado verificado.');
+    }
+  };
+
+  const handleAdminDeleteChannel = async (targetUserId: string) => {
+    if (!isAdmin) return;
+    try {
+      await deleteChannelAsAdmin(targetUserId);
+      setProfilesMap((prev) => {
+        const next = { ...prev };
+        delete next[targetUserId];
+        return next;
+      });
+      setVideos((prev) => prev.filter((v) => v.authorId !== targetUserId));
+      setSubscriptions((prev) => prev.filter((s) => s.channelId !== targetUserId));
+      if (activeChannelId === targetUserId) {
+        setActiveChannelId(null);
+        setActiveChannelName(null);
+        setRoute('admin_panel');
+      }
+      showToast('Canal y todos sus videos eliminados.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo eliminar el canal.');
+    }
+  };
+
   const isWatchPage = Boolean(activeVideo);
 
   return (
@@ -478,6 +551,8 @@ export default function App() {
         currentUser={authUser}
         displayName={displayName}
         currentAvatarUrl={currentProfile?.avatarUrl}
+        isVerified={currentProfile?.isVerified}
+        isAdmin={isAdmin}
         recentVideos={videos}
         onSearchChange={setSearchQuery}
         onSearchSubmit={handleSearchSubmit}
@@ -496,6 +571,7 @@ export default function App() {
           activeRoute={route}
           activeChannelId={activeChannelId}
           isSignedIn={Boolean(authUser)}
+          isAdmin={isAdmin}
           subscriptions={subscriptions}
           profilesMap={profilesMap}
           isOpen={desktopSidebarOpen}
@@ -510,6 +586,7 @@ export default function App() {
         activeRoute={route}
         activeChannelId={activeChannelId}
         isSignedIn={Boolean(authUser)}
+        isAdmin={isAdmin}
         subscriptions={subscriptions}
         profilesMap={profilesMap}
         isOpen={overlaySidebarOpen}
@@ -546,6 +623,7 @@ export default function App() {
             allVideos={videos}
             currentUserId={authUser?.id ?? null}
             currentUserName={displayName}
+            isCurrentUserAdmin={isAdmin}
             profilesMap={profilesMap}
             subscribedChannelIds={subscribedChannelIds}
             channelSubscriberCount={channelSubCount}
@@ -567,9 +645,38 @@ export default function App() {
             onAddComment={handleAddComment}
             onCreatePlaylist={handleCreatePlaylist}
             onTogglePlaylistVideo={handleTogglePlaylistVideo}
+            onRequestDeleteVideo={setVideoToDelete}
             onRequireAuth={() => handleOpenAuth('login')}
             onNotify={showToast}
           />
+        ) : route === 'admin_panel' ? (
+          <div className="px-3 sm:px-5 py-3.5">
+            {isAdmin && authUser ? (
+              <AdminPanel
+                currentUserId={authUser.id}
+                profilesMap={profilesMap}
+                allVideos={videos}
+                onRefresh={refreshVideos}
+                onSelectChannel={handleSelectChannel}
+                onToggleVerified={handleAdminToggleVerified}
+                onDeleteChannel={handleAdminDeleteChannel}
+              />
+            ) : (
+              <div className="max-w-[760px] mx-auto rg-card px-6 py-12 text-center space-y-3">
+                <h1 className="text-[16px] font-bold text-[#222]">Acceso restringido</h1>
+                <p className="text-[13px] text-[#767676]">
+                  Esta sección es exclusiva para administradores de R&G Media.
+                </p>
+                <button
+                  type="button"
+                  onClick={handleGoHome}
+                  className="rg-classic-btn px-3.5 py-1.5 text-[12px] font-medium rounded-[2px]"
+                >
+                  Volver al inicio
+                </button>
+              </div>
+            )}
+          </div>
         ) : (
           <div className="px-3 sm:px-5 py-3.5">
             <HomeFeed
@@ -578,6 +685,7 @@ export default function App() {
               activeChannelName={activeChannelName}
               currentUserId={authUser?.id ?? null}
               currentUserName={displayName}
+              isCurrentUserAdmin={isAdmin}
               profilesMap={profilesMap}
               searchQuery={searchQuery}
               allVideos={videos}
@@ -590,6 +698,7 @@ export default function App() {
               onSelectChannel={handleSelectChannel}
               onToggleWatchLater={handleToggleWatchLater}
               onToggleSubscribe={handleToggleSubscribe}
+              onRequestDeleteVideo={setVideoToDelete}
               onClearHistory={handleClearHistory}
               onOpenUpload={() => setUploadOpen(true)}
               onOpenEditProfile={() => setEditProfileOpen(true)}
@@ -623,6 +732,20 @@ export default function App() {
         onClose={() => setUploadOpen(false)}
         onRequireAuth={() => handleOpenAuth('login')}
         onPublish={handlePublishVideo}
+      />
+
+      <ConfirmActionModal
+        isOpen={Boolean(videoToDelete)}
+        title="Eliminar video (Admin)"
+        message={
+          videoToDelete
+            ? `¿Seguro que deseas eliminar permanentemente "${videoToDelete.title}" de la base de datos? Esta acción no se puede deshacer.`
+            : ''
+        }
+        confirmLabel="Eliminar video"
+        busy={deletingVideo}
+        onCancel={() => setVideoToDelete(null)}
+        onConfirm={handleConfirmDeleteVideo}
       />
 
       {toast && (

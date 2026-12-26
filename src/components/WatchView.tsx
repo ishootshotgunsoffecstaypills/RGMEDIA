@@ -8,9 +8,11 @@ import {
   Share2,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
 } from 'lucide-react';
 import { CommentItem, PlaylistItem, ProfileInfo, VideoItem, WatchTab } from '../types';
 import { formatSubscribers, formatViews } from '../utils/formatters';
+import { ChannelBadges } from './ChannelBadges';
 import { ClassicPlayer } from './ClassicPlayer';
 import { UserAvatar } from './UserAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
@@ -20,6 +22,7 @@ interface WatchViewProps {
   allVideos: VideoItem[];
   currentUserId: string | null;
   currentUserName: string;
+  isCurrentUserAdmin: boolean;
   profilesMap: Record<string, ProfileInfo>;
   subscribedChannelIds: string[];
   channelSubscriberCount: number;
@@ -39,6 +42,7 @@ interface WatchViewProps {
   onAddComment: (videoId: string, text: string) => void;
   onCreatePlaylist: (name: string, videoId: string) => void;
   onTogglePlaylistVideo: (playlistId: string, videoId: string) => void;
+  onRequestDeleteVideo: (video: VideoItem) => void;
   onRequireAuth: () => void;
   onNotify: (msg: string) => void;
 }
@@ -48,6 +52,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   allVideos,
   currentUserId,
   currentUserName,
+  isCurrentUserAdmin,
   profilesMap,
   subscribedChannelIds,
   channelSubscriberCount,
@@ -67,6 +72,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   onAddComment,
   onCreatePlaylist,
   onTogglePlaylistVideo,
+  onRequestDeleteVideo,
   onRequireAuth,
   onNotify,
 }) => {
@@ -222,11 +228,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         profilesMap[video.authorId]?.displayName || video.authorName
                       )
                     }
-                    className="flex items-center gap-1 text-[13px] font-bold text-[#333] hover:text-[#167ac6]"
+                    className="flex flex-wrap items-center gap-1.5 text-[13px] font-bold text-[#333] hover:text-[#167ac6]"
                   >
                     <span className="truncate">
                       {profilesMap[video.authorId]?.displayName || video.authorName}
                     </span>
+                    <ChannelBadges
+                      isVerified={profilesMap[video.authorId]?.isVerified}
+                      isAdmin={profilesMap[video.authorId]?.isAdmin}
+                      size="md"
+                    />
                   </button>
 
                   {!isOwnVideo && (
@@ -347,6 +358,22 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 </button>
               </div>
             </div>
+
+            {isCurrentUserAdmin && (
+              <div className="pt-2 pb-2 border-t border-[#eee] flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[#767676]">
+                  Controles de moderación (Administrador)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => onRequestDeleteVideo(video)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#c92a2a] hover:bg-[#b02525] border border-[#a61e1e] text-white text-[11px] font-bold rounded-[2px] transition-colors"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Eliminar video (Admin)
+                </button>
+              </div>
+            )}
           </section>
 
           {/* ACTIVE TAB PANEL CARD */}
@@ -582,10 +609,15 @@ export const WatchView: React.FC<WatchViewProps> = ({
                         bordered={false}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2 text-[12px]">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[12px]">
                           <span className="font-bold text-[#167ac6]">
                             {(c.authorId && profilesMap[c.authorId]?.displayName) || c.author}
                           </span>
+                          <ChannelBadges
+                            isVerified={Boolean(c.authorId && profilesMap[c.authorId]?.isVerified)}
+                            isAdmin={Boolean(c.authorId && profilesMap[c.authorId]?.isAdmin)}
+                            size="sm"
+                          />
                           <span className="text-[#767676] text-[11px]">{c.dateLabel}</span>
                         </div>
                         <p className="mt-0.5 text-[13px] text-[#222] leading-[1.4]">{c.text}</p>
@@ -678,9 +710,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
                           profilesMap[rec.authorId]?.displayName || rec.authorName
                         )
                       }
-                      className="mt-0.5 block text-[11px] text-[#767676] hover:text-[#222] truncate max-w-full text-left"
+                      className="mt-0.5 flex items-center gap-1 text-[11px] text-[#767676] hover:text-[#222] max-w-full text-left"
                     >
-                      por {profilesMap[rec.authorId]?.displayName || rec.authorName}
+                      <span className="truncate">
+                        por {profilesMap[rec.authorId]?.displayName || rec.authorName}
+                      </span>
+                      <ChannelBadges
+                        isVerified={profilesMap[rec.authorId]?.isVerified}
+                        isAdmin={profilesMap[rec.authorId]?.isAdmin}
+                        size="sm"
+                      />
                     </button>
                     <div className="text-[11px] text-[#767676] tabular-nums">
                       {formatViews(rec.views)} vistas

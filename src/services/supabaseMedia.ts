@@ -19,6 +19,8 @@ interface SupabaseProfileRow {
   description: string | null;
   avatar_url: string | null;
   avatar_color: string | null;
+  is_admin?: boolean | null;
+  is_verified?: boolean | null;
 }
 
 export interface SupabaseVideoRow {
@@ -142,16 +144,30 @@ function mapProfileRow(row: SupabaseProfileRow): ProfileInfo {
     description: row.description || '',
     avatarUrl: sanitizeMediaUrl(row.avatar_url),
     avatarColor: row.avatar_color || '#ffcc00',
+    isAdmin: Boolean(row.is_admin),
+    isVerified: Boolean(row.is_verified),
   };
 }
 
 export async function fetchProfilesMap(): Promise<Record<string, ProfileInfo>> {
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, display_name, description, avatar_url, avatar_color');
+    .select('id, display_name, description, avatar_url, avatar_color, is_admin, is_verified');
 
   if (error || !data) {
-    // Fallback if description/avatar_url columns haven't been added via SQL yet
+    // Fallback if new columns haven't been added via SQL yet
+    const fallbackWithDesc = await supabase
+      .from('profiles')
+      .select('id, display_name, description, avatar_url, avatar_color');
+
+    if (!fallbackWithDesc.error && fallbackWithDesc.data) {
+      const map: Record<string, ProfileInfo> = {};
+      for (const row of fallbackWithDesc.data as SupabaseProfileRow[]) {
+        map[row.id] = mapProfileRow(row);
+      }
+      return map;
+    }
+
     const fallbackRes = await supabase
       .from('profiles')
       .select('id, display_name, avatar_color');
@@ -167,6 +183,8 @@ export async function fetchProfilesMap(): Promise<Record<string, ProfileInfo>> {
         displayName: row.display_name?.trim() || 'Usuario R&G',
         description: '',
         avatarColor: row.avatar_color || '#ffcc00',
+        isAdmin: false,
+        isVerified: false,
       };
     }
     return map;
@@ -224,19 +242,76 @@ export async function updateChannelProfile(params: {
       },
       { onConflict: 'id' }
     )
-    .select('id, display_name, description, avatar_url, avatar_color')
+    .select('id, display_name, description, avatar_url, avatar_color, is_admin, is_verified')
     .single();
 
   if (error) {
-    throw new Error(
-      `No se pudo guardar el perfil. Si aún no actualizaste la tabla "profiles", ejecuta el SQL actualizado. (${error.message})`
-    );
+    // Retry select without role columns if schema migration hasn't been executed yet
+    const retry = await supabase
+      .from('profiles')
+      .upsert(
+        {
+          id: params.userId,
+          display_name: cleanName,
+          description: cleanDesc,
+          avatar_url: safeAvatar,
+          avatar_color: '#ffcc00',
+        },
+        { onConflict: 'id' }
+      )
+      .select('id, display_name, description, avatar_url, avatar_color')
+      .single();
+
+    if (retry.error) {
+      throw new Error(
+        `No se pudo guardar el perfil. Si aún no actualizaste la tabla "profiles", ejecuta el SQL actualizado. (${retry.error.message})`
+      );
+    }
+
+    supabase.auth.updateUser({ data: { display_name: cleanName } }).catch(() => {});
+    return mapProfileRow(retry.data as SupabaseProfileRow);
   }
 
   // Keep auth user_metadata display_name in sync silently
   supabase.auth.updateUser({ data: { display_name: cleanName } }).catch(() => {});
 
   return mapProfileRow(data as SupabaseProfileRow);
+}
+
+export async function deleteVideoAsAdmin(videoId: string): Promise<void> {
+  const { error } = await supabase.from('videos').delete().eq('id', videoId);
+  if (error) {
+    throw new Error(
+      `No se pudo eliminar el video. Verifica que tengas permisos de administrador en Supabase. (${error.message})`
+    );
+  }
+}
+
+export async function setChannelVerifiedAsAdmin(
+  targetUserId: string,
+  verified: boolean
+): Promise<boolean> {
+  const { data, error } = await supabase.rpc('admin_set_verified', {
+    target_user_id: targetUserId,
+    verified,
+  });
+  if (error) {
+    throw new Error(
+      `No se pudo actualizar el estado de verificado. Ejecuta el SQL de roles en Supabase. (${error.message})`
+    );
+  }
+  return Boolean(data);
+}
+
+export async function deleteChannelAsAdmin(targetUserId: string): Promise<void> {
+  const { error } = await supabase.rpc('admin_delete_channel', {
+    target_user_id: targetUserId,
+  });
+  if (error) {
+    throw new Error(
+      `No se pudo eliminar el canal. Ejecuta el SQL de roles en Supabase. (${error.message})`
+    );
+  }
 }
 
 export async function ensureUserProfile(user: User, displayName?: string): Promise<void> {

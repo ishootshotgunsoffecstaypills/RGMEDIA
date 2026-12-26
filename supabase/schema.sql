@@ -15,6 +15,8 @@ create table if not exists public.profiles (
   description text not null default '',
   avatar_url text,
   avatar_color text not null default '#ffcc00',
+  is_admin boolean not null default false,
+  is_verified boolean not null default false,
   created_at timestamptz not null default now()
 );
 
@@ -26,6 +28,10 @@ alter table public.profiles
   add column if not exists avatar_url text;
 alter table public.profiles
   add column if not exists avatar_color text not null default '#ffcc00';
+alter table public.profiles
+  add column if not exists is_admin boolean not null default false;
+alter table public.profiles
+  add column if not exists is_verified boolean not null default false;
 alter table public.profiles
   add column if not exists created_at timestamptz not null default now();
 
@@ -208,6 +214,109 @@ create trigger on_auth_user_created
 after insert on auth.users
 for each row execute function public.handle_new_user();
 
+-- Verificar si el usuario autenticado actual es Administrador
+create or replace function public.is_current_user_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and is_admin = true
+  );
+$$;
+
+grant execute on function public.is_current_user_admin() to anon, authenticated;
+
+-- Evitar que usuarios normales se asignen is_admin o is_verified a sí mismos
+create or replace function public.protect_profile_roles()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if auth.uid() is not null and not public.is_current_user_admin() then
+    if tg_op = 'INSERT' then
+      new.is_admin := false;
+      new.is_verified := false;
+    elsif tg_op = 'UPDATE' then
+      if new.is_admin is distinct from old.is_admin then
+        new.is_admin := old.is_admin;
+      end if;
+      if new.is_verified is distinct from old.is_verified then
+        new.is_verified := old.is_verified;
+      end if;
+    end if;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists trg_protect_profile_roles on public.profiles;
+create trigger trg_protect_profile_roles
+before insert or update on public.profiles
+for each row execute function public.protect_profile_roles();
+
+-- RPC Admin: dar o quitar insignia de Verificado
+create or replace function public.admin_set_verified(target_user_id uuid, verified boolean)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_current_user_admin() then
+    raise exception 'Acceso denegado: solo un administrador puede cambiar el estado verificado.';
+  end if;
+
+  update public.profiles
+  set is_verified = verified
+  where id = target_user_id;
+
+  return verified;
+end;
+$$;
+
+grant execute on function public.admin_set_verified(uuid, boolean) to authenticated;
+
+-- RPC Admin: eliminar un canal y todos sus videos/datos asociados
+create or replace function public.admin_delete_channel(target_user_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if not public.is_current_user_admin() then
+    raise exception 'Acceso denegado: solo un administrador puede eliminar canales.';
+  end if;
+
+  if target_user_id = auth.uid() then
+    raise exception 'No puedes eliminar tu propia cuenta de administrador desde el panel.';
+  end if;
+
+  delete from public.videos where user_id = target_user_id;
+  delete from public.comments where user_id = target_user_id;
+  delete from public.video_reactions where user_id = target_user_id;
+  delete from public.subscriptions
+    where channel_id = target_user_id or subscriber_id = target_user_id;
+  delete from public.profiles where id = target_user_id;
+
+  begin
+    delete from auth.users where id = target_user_id;
+  exception when insufficient_privilege then
+    null;
+  end;
+end;
+$$;
+
+grant execute on function public.admin_delete_channel(uuid) to authenticated;
+
 -- ----------------------------------------------------------------------------
 -- 7. PERMISOS Y ROW LEVEL SECURITY (RLS) — SEGUROS PARA RE-EJECUTAR
 -- ----------------------------------------------------------------------------
@@ -250,7 +359,7 @@ create policy "Autor edita su video"
 
 drop policy if exists "Autor elimina su video" on public.videos;
 create policy "Autor elimina su video"
-  on public.videos for delete using (auth.uid() = user_id);
+  on public.videos for delete using (auth.uid() = user_id or public.is_current_user_admin());
 
 -- Reacciones
 drop policy if exists "Usuario lee sus propias reacciones" on public.video_reactions;
@@ -338,3 +447,10 @@ create policy "Borrado de miniaturas propias"
 -- 9. RECARGAR CACHÉ DE POSTGREST / API DE SUPABASE
 -- ----------------------------------------------------------------------------
 notify pgrst, 'reload schema';
+
+-- ----------------------------------------------------------------------------
+-- 10. ASIGNAR TU CUENTA COMO ADMINISTRADOR (ejecuta reemplazando el correo):
+-- update public.profiles
+-- set is_admin = true, is_verified = true
+-- where id = (select id from auth.users where email = 'tu-correo@ejemplo.com');
+-- ----------------------------------------------------------------------------

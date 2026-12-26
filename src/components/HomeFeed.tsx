@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ProfileInfo, SidebarRoute, VideoItem } from '../types';
 import { formatViews } from '../utils/formatters';
+import { ChannelBadges } from './ChannelBadges';
 import { UserAvatar } from './UserAvatar';
 import { VideoThumbnail } from './VideoThumbnail';
 
@@ -25,6 +26,7 @@ interface HomeFeedProps {
   activeChannelName: string | null;
   currentUserId: string | null;
   currentUserName: string;
+  isCurrentUserAdmin: boolean;
   profilesMap: Record<string, ProfileInfo>;
   searchQuery: string;
   allVideos: VideoItem[];
@@ -37,6 +39,7 @@ interface HomeFeedProps {
   onSelectChannel: (channelId: string, channelName: string) => void;
   onToggleWatchLater: (e: React.MouseEvent, videoId: string) => void;
   onToggleSubscribe: (channelId: string, channelName: string) => void;
+  onRequestDeleteVideo: (video: VideoItem) => void;
   onClearHistory: () => void;
   onOpenUpload: () => void;
   onOpenEditProfile: () => void;
@@ -45,18 +48,24 @@ interface HomeFeedProps {
 
 const VideoGridCard: React.FC<{
   video: VideoItem;
+  authorProfile?: ProfileInfo;
   authorDisplayName: string;
   isWatchLater: boolean;
+  isCurrentUserAdmin: boolean;
   onOpenVideo: (videoId: string) => void;
   onSelectChannel: (channelId: string, channelName: string) => void;
   onToggleWatchLater: (e: React.MouseEvent, videoId: string) => void;
+  onRequestDeleteVideo: (video: VideoItem) => void;
 }> = ({
   video,
+  authorProfile,
   authorDisplayName,
   isWatchLater,
+  isCurrentUserAdmin,
   onOpenVideo,
   onSelectChannel,
   onToggleWatchLater,
+  onRequestDeleteVideo,
 }) => {
   return (
     <article className="group flex flex-col min-w-0">
@@ -80,9 +89,14 @@ const VideoGridCard: React.FC<{
         <button
           type="button"
           onClick={() => onSelectChannel(video.authorId, authorDisplayName)}
-          className="mt-1 flex items-center gap-1 text-[11px] text-[#767676] hover:text-[#222] text-left truncate max-w-full"
+          className="mt-1 flex items-center gap-1 text-[11px] text-[#767676] hover:text-[#222] text-left max-w-full"
         >
           <span className="truncate">{authorDisplayName}</span>
+          <ChannelBadges
+            isVerified={authorProfile?.isVerified}
+            isAdmin={authorProfile?.isAdmin}
+            size="sm"
+          />
         </button>
 
         <div className="text-[11px] text-[#767676] leading-[1.35] truncate tabular-nums">
@@ -90,6 +104,20 @@ const VideoGridCard: React.FC<{
           <span aria-hidden="true"> · </span>
           <span>{video.publishedAgo}</span>
         </div>
+
+        {isCurrentUserAdmin && (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRequestDeleteVideo(video);
+            }}
+            className="mt-1.5 self-start inline-flex items-center gap-1 px-1.5 py-[2px] bg-[#c92a2a] hover:bg-[#b02525] border border-[#a61e1e] text-white text-[10px] font-bold rounded-[2px] transition-colors"
+          >
+            <Trash2 className="w-2.5 h-2.5" />
+            Eliminar video (Admin)
+          </button>
+        )}
       </div>
     </article>
   );
@@ -101,6 +129,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   activeChannelName,
   currentUserId,
   currentUserName,
+  isCurrentUserAdmin,
   profilesMap,
   searchQuery,
   allVideos,
@@ -113,6 +142,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   onSelectChannel,
   onToggleWatchLater,
   onToggleSubscribe,
+  onRequestDeleteVideo,
   onClearHistory,
   onOpenUpload,
   onOpenEditProfile,
@@ -162,11 +192,14 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             <VideoGridCard
               key={video.id}
               video={video}
+              authorProfile={profilesMap[video.authorId]}
               authorDisplayName={profilesMap[video.authorId]?.displayName || video.authorName}
               isWatchLater={watchLaterIds.includes(video.id)}
+              isCurrentUserAdmin={isCurrentUserAdmin}
               onOpenVideo={onOpenVideo}
               onSelectChannel={onSelectChannel}
               onToggleWatchLater={onToggleWatchLater}
+              onRequestDeleteVideo={onRequestDeleteVideo}
             />
           ))}
         </div>
@@ -293,8 +326,13 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                 textClass="text-[20px]"
               />
               <div className="min-w-0">
-                <h1 className="text-[19px] font-normal text-[#222] truncate">
-                  {displayChannelName}
+                <h1 className="text-[19px] font-normal text-[#222] flex flex-wrap items-center gap-2">
+                  <span className="truncate">{displayChannelName}</span>
+                  <ChannelBadges
+                    isVerified={targetProfile?.isVerified}
+                    isAdmin={targetProfile?.isAdmin}
+                    size="md"
+                  />
                 </h1>
                 <p className="text-[12px] text-[#767676] tabular-nums">
                   {channelVideos.length} video{channelVideos.length === 1 ? '' : 's'}
@@ -385,11 +423,14 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                   <VideoGridCard
                     key={v.id}
                     video={v}
+                    authorProfile={profilesMap[v.authorId]}
                     authorDisplayName={profilesMap[v.authorId]?.displayName || v.authorName}
                     isWatchLater={watchLaterIds.includes(v.id)}
+                    isCurrentUserAdmin={isCurrentUserAdmin}
                     onOpenVideo={onOpenVideo}
                     onSelectChannel={onSelectChannel}
                     onToggleWatchLater={onToggleWatchLater}
+                    onRequestDeleteVideo={onRequestDeleteVideo}
                   />
                 ))}
               </div>
@@ -553,9 +594,14 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                           profilesMap[video.authorId]?.displayName || video.authorName
                         )
                       }
-                      className="hover:text-[#222] font-medium"
+                      className="inline-flex items-center gap-1 hover:text-[#222] font-medium"
                     >
-                      {profilesMap[video.authorId]?.displayName || video.authorName}
+                      <span>{profilesMap[video.authorId]?.displayName || video.authorName}</span>
+                      <ChannelBadges
+                        isVerified={profilesMap[video.authorId]?.isVerified}
+                        isAdmin={profilesMap[video.authorId]?.isAdmin}
+                        size="sm"
+                      />
                     </button>
                     <span aria-hidden="true">·</span>
                     <span>{formatViews(video.views)} vistas</span>
@@ -567,6 +613,16 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
                       {video.description}
                     </p>
                   )}
+                  {isCurrentUserAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => onRequestDeleteVideo(video)}
+                      className="mt-2 inline-flex items-center gap-1 px-2 py-[3px] bg-[#c92a2a] hover:bg-[#b02525] border border-[#a61e1e] text-white text-[10.5px] font-bold rounded-[2px] transition-colors"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Eliminar video (Admin)
+                    </button>
+                  )}
                 </div>
               </article>
             ))}
@@ -577,11 +633,14 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
               <VideoGridCard
                 key={video.id}
                 video={video}
+                authorProfile={profilesMap[video.authorId]}
                 authorDisplayName={profilesMap[video.authorId]?.displayName || video.authorName}
                 isWatchLater={watchLaterIds.includes(video.id)}
+                isCurrentUserAdmin={isCurrentUserAdmin}
                 onOpenVideo={onOpenVideo}
                 onSelectChannel={onSelectChannel}
                 onToggleWatchLater={onToggleWatchLater}
+                onRequestDeleteVideo={onRequestDeleteVideo}
               />
             ))}
           </div>

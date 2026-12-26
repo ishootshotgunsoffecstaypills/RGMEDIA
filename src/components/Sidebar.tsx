@@ -8,17 +8,20 @@ import {
   Home,
   LayoutList,
   Music,
+  Shield,
   Telescope,
   ThumbsUp,
   User,
 } from 'lucide-react';
 import { ProfileInfo, SidebarRoute, SubscriptionItem } from '../types';
+import { ChannelBadges } from './ChannelBadges';
 import { UserAvatar } from './UserAvatar';
 
 interface SidebarProps {
   activeRoute: SidebarRoute;
   activeChannelId: string | null;
   isSignedIn: boolean;
+  isAdmin: boolean;
   subscriptions: SubscriptionItem[];
   profilesMap: Record<string, ProfileInfo>;
   isOpen: boolean;
@@ -32,6 +35,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   activeRoute,
   activeChannelId,
   isSignedIn,
+  isAdmin,
   subscriptions,
   profilesMap,
   isOpen,
@@ -121,6 +125,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       {/* Primary section */}
       <div className="space-y-0.5 pb-2.5 border-b border-[#e2e2e2]">
         {mainItems.map(renderItem)}
+        {isAdmin &&
+          renderItem({
+            route: 'admin_panel',
+            label: 'Panel Admin',
+            icon: <Shield className="w-4 h-4 shrink-0" />,
+          })}
       </div>
 
       {/* Library */}
@@ -171,7 +181,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     fgColor="#ffcc00"
                     bordered={false}
                   />
-                  <span className="truncate">{subProfile?.displayName || sub.channelName}</span>
+                  <span className="truncate flex-1">
+                    {subProfile?.displayName || sub.channelName}
+                  </span>
+                  <ChannelBadges isVerified={subProfile?.isVerified} size="sm" />
                 </button>
               );
             })
