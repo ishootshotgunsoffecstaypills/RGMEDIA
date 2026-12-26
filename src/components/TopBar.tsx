@@ -12,13 +12,14 @@ import {
   User,
   Video,
 } from 'lucide-react';
-import { CURRENT_USER } from '../data/mockData';
-import { SidebarRoute } from '../types';
+import { SidebarRoute, VideoItem } from '../types';
+import { getInitials } from '../utils/formatters';
 
 interface TopBarProps {
   searchQuery: string;
   currentUser: SupabaseUser | null;
   displayName: string;
+  recentVideos: VideoItem[];
   onSearchChange: (q: string) => void;
   onSearchSubmit: (q: string) => void;
   onToggleSidebar: () => void;
@@ -26,43 +27,15 @@ interface TopBarProps {
   onOpenUpload: () => void;
   onOpenAuth: (mode?: 'login' | 'register') => void;
   onSignOut: () => void;
+  onOpenVideo: (videoId: string) => void;
   onNavigate: (route: SidebarRoute) => void;
-}
-
-const NOTIFICATIONS = [
-  {
-    id: 'n1',
-    channel: 'Táctico Gaming ES',
-    text: 'subió: Primeras bajas con el rifle táctico — Beta Multijugador 2014',
-    time: 'hace 7 días',
-    videoId: 'vid-primera-partida-ww3',
-  },
-  {
-    id: 'n2',
-    channel: 'Estudio Trazos',
-    text: 'subió: 86 | No sé ni cómo titular esta animación corta',
-    time: 'hace 3 días',
-    videoId: 'vid-dibujo-raro',
-  },
-  {
-    id: 'n3',
-    channel: 'Archivo Orbital',
-    text: 'publicó un especial del 25º aniversario.',
-    time: 'hace 11 días',
-    videoId: 'vid-robot-aniversario',
-  },
-];
-
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return name.trim().slice(0, 2).toUpperCase() || 'RG';
 }
 
 export const TopBar: React.FC<TopBarProps> = ({
   searchQuery,
   currentUser,
   displayName,
+  recentVideos,
   onSearchChange,
   onSearchSubmit,
   onToggleSidebar,
@@ -70,10 +43,11 @@ export const TopBar: React.FC<TopBarProps> = ({
   onOpenUpload,
   onOpenAuth,
   onSignOut,
+  onOpenVideo,
   onNavigate,
 }) => {
   const [showNotifs, setShowNotifs] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(3);
+  const [notifSeen, setNotifSeen] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
   const notifRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
@@ -96,7 +70,9 @@ export const TopBar: React.FC<TopBarProps> = ({
     onSearchSubmit(searchQuery);
   };
 
-  const userInitials = currentUser ? initialsOf(displayName) : CURRENT_USER.initials;
+  const userInitials = getInitials(displayName);
+  const notifItems = recentVideos.slice(0, 5);
+  const unreadCount = notifSeen ? 0 : notifItems.length;
 
   return (
     <header className="fixed top-0 left-0 right-0 z-40 h-[50px] bg-white border-b border-[#e8e8e8] flex items-center justify-between px-3 md:px-5 gap-3">
@@ -161,14 +137,14 @@ export const TopBar: React.FC<TopBarProps> = ({
           <span className="hidden sm:inline">Subir video</span>
         </button>
 
-        {/* Notifications (Yellow Theme) */}
+        {/* Notifications (Yellow Theme, 100% real uploads) */}
         <div className="relative" ref={notifRef}>
           <button
             type="button"
             onClick={() => {
               setShowNotifs((v) => !v);
               setShowAccount(false);
-              setUnreadCount(0);
+              setNotifSeen(true);
             }}
             aria-label="Notificaciones"
             title="Notificaciones"
@@ -187,25 +163,32 @@ export const TopBar: React.FC<TopBarProps> = ({
               <div className="px-3 py-2 border-b border-[#f0d050] text-[12px] font-bold text-[#1a1a1a] bg-[#ffcc00]">
                 Notificaciones
               </div>
-              <div className="divide-y divide-[#eee]">
-                {NOTIFICATIONS.map((n) => (
-                  <button
-                    key={n.id}
-                    type="button"
-                    onClick={() => {
-                      setShowNotifs(false);
-                      onSearchSubmit('');
-                      window.dispatchEvent(new CustomEvent('rg-open-video', { detail: n.videoId }));
-                    }}
-                    className="w-full text-left px-3 py-2.5 hover:bg-[#fff9db] transition-colors block"
-                  >
-                    <p className="text-[12px] text-[#222] leading-[1.35]">
-                      <span className="font-bold">{n.channel}</span> {n.text}
-                    </p>
-                    <span className="text-[11px] text-[#767676] mt-0.5 block">{n.time}</span>
-                  </button>
-                ))}
-              </div>
+              {notifItems.length === 0 ? (
+                <div className="px-3 py-4 text-[12px] text-[#767676] text-center">
+                  No tienes notificaciones nuevas.
+                </div>
+              ) : (
+                <div className="divide-y divide-[#eee]">
+                  {notifItems.map((vid) => (
+                    <button
+                      key={vid.id}
+                      type="button"
+                      onClick={() => {
+                        setShowNotifs(false);
+                        onOpenVideo(vid.id);
+                      }}
+                      className="w-full text-left px-3 py-2.5 hover:bg-[#fff9db] transition-colors block"
+                    >
+                      <p className="text-[12px] text-[#222] leading-[1.35]">
+                        <span className="font-bold">{vid.authorName}</span> subió: {vid.title}
+                      </p>
+                      <span className="text-[11px] text-[#767676] mt-0.5 block">
+                        {vid.publishedAgo}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -230,8 +213,7 @@ export const TopBar: React.FC<TopBarProps> = ({
               }}
               aria-label="Menú de cuenta"
               title={displayName}
-              className="w-[28px] h-[28px] rounded-[2px] border border-[#e0a800] flex items-center justify-center text-[11px] font-bold shrink-0 hover:opacity-90 transition-opacity"
-              style={{ backgroundColor: CURRENT_USER.avatarBg, color: CURRENT_USER.avatarFg }}
+              className="w-[28px] h-[28px] rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[11px] font-bold shrink-0 hover:opacity-90 transition-opacity"
             >
               {userInitials}
             </button>
@@ -239,10 +221,7 @@ export const TopBar: React.FC<TopBarProps> = ({
             {showAccount && (
               <div className="absolute right-0 mt-1 w-[235px] bg-white border border-[#ccc] shadow-[0_2px_8px_rgba(0,0,0,0.18)] z-50">
                 <div className="px-3 py-2.5 border-b border-[#e8e8e8] flex items-center gap-2.5 bg-[#fafafa]">
-                  <div
-                    className="w-9 h-9 rounded-[2px] border border-[#e0a800] flex items-center justify-center text-[13px] font-bold shrink-0"
-                    style={{ backgroundColor: CURRENT_USER.avatarBg, color: CURRENT_USER.avatarFg }}
-                  >
+                  <div className="w-9 h-9 rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[13px] font-bold shrink-0">
                     {userInitials}
                   </div>
                   <div className="min-w-0">

@@ -1,24 +1,3 @@
-export type ThumbnailArtId =
-  | 'pawn_mystery'
-  | 'cinema_trailer'
-  | 'creepypasta_eye'
-  | 'sketch_comedy'
-  | 'noir_hd_clip'
-  | 'retro_concert'
-  | 'charity_stream'
-  | 'reaction_duo'
-  | 'tabletop_cards'
-  | 'war_map_fps'
-  | 'sunset_drive'
-  | 'april_fools_gadget'
-  | 'synthwave_rack'
-  | 'vinyl_shop'
-  | 'drum_studio'
-  | 'orchestra_notes'
-  | 'indie_festival'
-  | 'film_reel_essay'
-  | 'user_upload';
-
 export type VideoCategory =
   | 'Recomendados'
   | 'Gaming'
@@ -29,17 +8,11 @@ export type VideoCategory =
 
 export type HomeShelfKey = 'recommended' | 'newForYou' | 'gaming' | 'musicCulture';
 
-export interface Channel {
-  id: string;
-  name: string;
-  handle: string;
-  verified: boolean;
+export interface SubscriptionItem {
+  channelId: string;
+  channelName: string;
   avatarBg: string;
-  avatarFg: string;
   initials: string;
-  baseSubscribers: number;
-  bannerColor: string;
-  description: string;
 }
 
 export interface CommentItem {
@@ -55,7 +28,6 @@ export interface CommentItem {
   likedByMe?: boolean;
   dislikedByMe?: boolean;
   repliesCount?: number;
-  pinned?: boolean;
 }
 
 export interface SubtitleCue {
@@ -68,6 +40,8 @@ export interface VideoItem {
   id: string;
   title: string;
   channelId: string;
+  authorId: string;
+  authorName: string;
   views: number;
   publishedAgo: string;
   publishedDate: string;
@@ -79,10 +53,6 @@ export interface VideoItem {
   shelf: HomeShelfKey;
   imageUrl?: string;
   videoUrl?: string;
-  isRemote?: boolean;
-  authorId?: string;
-  authorName?: string;
-  artId?: ThumbnailArtId;
   uploadAccent?: string;
   baseLikes: number;
   baseDislikes: number;
@@ -116,13 +86,10 @@ export interface PlaylistItem {
 }
 
 export interface UserState {
-  subscribedChannelIds: string[];
   likedVideoIds: string[];
   dislikedVideoIds: string[];
   watchLaterIds: string[];
   historyIds: string[];
   customPlaylists: PlaylistItem[];
-  commentsByVideo: Record<string, CommentItem[]>;
-  uploadedVideos: VideoItem[];
   autoplay: boolean;
 }

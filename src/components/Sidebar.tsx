@@ -12,24 +12,25 @@ import {
   ThumbsUp,
   User,
 } from 'lucide-react';
-import { CHANNEL_MAP } from '../data/mockData';
-import { SidebarRoute } from '../types';
+import { SidebarRoute, SubscriptionItem } from '../types';
 
 interface SidebarProps {
   activeRoute: SidebarRoute;
   activeChannelId: string | null;
-  subscribedChannelIds: string[];
+  isSignedIn: boolean;
+  subscriptions: SubscriptionItem[];
   isOpen: boolean;
   isOverlay: boolean;
   onNavigate: (route: SidebarRoute) => void;
-  onSelectChannel: (channelId: string) => void;
+  onSelectChannel: (channelId: string, channelName: string) => void;
   onCloseOverlay: () => void;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
   activeRoute,
   activeChannelId,
-  subscribedChannelIds,
+  isSignedIn,
+  subscriptions,
   isOpen,
   isOverlay,
   onNavigate,
@@ -66,7 +67,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const categoryItems: { route: SidebarRoute; label: string; icon: React.ReactNode }[] = [
     { route: 'category_gaming', label: 'Gaming', icon: <Gamepad2 className="w-4 h-4 shrink-0" /> },
     { route: 'category_music', label: 'Música', icon: <Music className="w-4 h-4 shrink-0" /> },
-    { route: 'category_cinema', label: 'Cine y Animación', icon: <Film className="w-4 h-4 shrink-0" /> },
+    {
+      route: 'category_cinema',
+      label: 'Cine y Animación',
+      icon: <Film className="w-4 h-4 shrink-0" />,
+    },
     {
       route: 'category_science',
       label: 'Ciencia y Naturaleza',
@@ -79,8 +84,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (isOverlay) onCloseOverlay();
   };
 
-  const handleChannelClick = (id: string) => {
-    onSelectChannel(id);
+  const handleChannelClick = (channelId: string, channelName: string) => {
+    onSelectChannel(channelId, channelName);
     if (isOverlay) onCloseOverlay();
   };
 
@@ -123,24 +128,28 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="space-y-0.5">{libraryItems.map(renderItem)}</div>
       </div>
 
-      {/* Subscriptions */}
+      {/* Subscriptions (100% real user subscriptions from Supabase) */}
       <div className="pt-2.5 pb-2.5 border-b border-[#e2e2e2]">
         <h3 className="px-3 pb-1.5 text-[11px] font-bold text-[#a67400] tracking-[0.02em]">
           SUSCRIPCIONES
         </h3>
         <div className="space-y-0.5">
-          {subscribedChannelIds.length === 0 ? (
-            <p className="px-3 py-1 text-[11px] text-[#767676]">Sin suscripciones aún</p>
+          {!isSignedIn ? (
+            <p className="px-3 py-1 text-[11px] text-[#767676] leading-snug">
+              Inicia sesión para ver tus suscripciones.
+            </p>
+          ) : subscriptions.length === 0 ? (
+            <p className="px-3 py-1 text-[11px] text-[#767676] leading-snug">
+              Aún no tienes suscripciones.
+            </p>
           ) : (
-            subscribedChannelIds.map((chId) => {
-              const ch = CHANNEL_MAP[chId];
-              if (!ch) return null;
-              const isActive = activeRoute === 'channel_view' && activeChannelId === chId;
+            subscriptions.map((sub) => {
+              const isActive = activeRoute === 'channel_view' && activeChannelId === sub.channelId;
               return (
                 <button
-                  key={ch.id}
+                  key={sub.channelId}
                   type="button"
-                  onClick={() => handleChannelClick(ch.id)}
+                  onClick={() => handleChannelClick(sub.channelId, sub.channelName)}
                   className={`w-full h-[28px] px-3 flex items-center gap-2.5 text-[12px] transition-colors text-left ${
                     isActive
                       ? 'bg-[#ffcc00] text-[#1a1a1a] font-bold'
@@ -148,12 +157,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   }`}
                 >
                   <span
-                    className="w-[18px] h-[18px] rounded-[1px] flex items-center justify-center text-[8px] font-bold shrink-0"
-                    style={{ backgroundColor: ch.avatarBg, color: ch.avatarFg }}
+                    className="w-[18px] h-[18px] rounded-[1px] flex items-center justify-center text-[8px] font-bold shrink-0 text-[#ffcc00]"
+                    style={{ backgroundColor: sub.avatarBg }}
                   >
-                    {ch.initials}
+                    {sub.initials}
                   </span>
-                  <span className="truncate">{ch.name}</span>
+                  <span className="truncate">{sub.channelName}</span>
                 </button>
               );
             })
@@ -179,7 +188,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           onClick={onCloseOverlay}
           aria-hidden="true"
         />
-        <aside className="fixed top-[50px] left-0 bottom-0 w-[225px] z-35 shadow-[2px_0_12px_rgba(0,0,0,0.18)]">
+        <aside className="fixed top-[50px] left-0 bottom-0 w-[225px] z-[35] shadow-[2px_0_12px_rgba(0,0,0,0.18)]">
           {navContent}
         </aside>
       </>

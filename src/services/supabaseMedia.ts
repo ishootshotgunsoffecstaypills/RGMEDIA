@@ -10,8 +10,8 @@ import {
   STORAGE_BUCKETS,
   supabase,
 } from '../lib/supabase';
-import { CommentItem, VideoCategory, VideoItem } from '../types';
-import { parseDurationToSeconds } from '../utils/formatters';
+import { CommentItem, SubscriptionItem, VideoCategory, VideoItem } from '../types';
+import { getInitials, parseDurationToSeconds } from '../utils/formatters';
 
 export interface SupabaseVideoRow {
   id: string;
@@ -41,14 +41,9 @@ export interface SupabaseCommentRow {
   created_at: string;
 }
 
-function getInitials(name: string): string {
-  const clean = name.trim();
-  if (!clean) return 'RG';
-  const parts = clean.split(/\s+/);
-  if (parts.length >= 2) {
-    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  }
-  return clean.slice(0, 2).toUpperCase();
+interface SupabaseSubscriptionRow {
+  channel_id: string;
+  channel_name: string;
 }
 
 function formatRelativeEs(isoDate: string): string {
@@ -83,13 +78,15 @@ function mapVideoRow(row: SupabaseVideoRow): VideoItem {
 
   const safeThumb = sanitizeMediaUrl(row.thumbnail_url);
   const safeVideo = sanitizeMediaUrl(row.video_url);
+  const authorId = row.user_id || 'anon';
+  const authorName = row.author_name?.trim() || 'Creador R&G';
 
   return {
     id: row.id,
     title: row.title,
-    channelId: 'ch-my-channel',
-    authorId: row.user_id || undefined,
-    authorName: row.author_name || 'R&G Usuario',
+    channelId: authorId,
+    authorId,
+    authorName,
     views: Number(row.views || 0),
     publishedAgo: formatRelativeEs(row.created_at),
     publishedDate: new Date(row.created_at).toLocaleDateString('es-ES', {
@@ -100,21 +97,17 @@ function mapVideoRow(row: SupabaseVideoRow): VideoItem {
     duration,
     durationSeconds,
     isHD: true,
-    isNew: true,
-    isRemote: true,
+    isNew: Date.now() - new Date(row.created_at).getTime() < 7 * 24 * 60 * 60 * 1000,
     category,
-    shelf: 'newForYou',
+    shelf: category === 'Gaming' ? 'gaming' : category === 'Música' ? 'musicCulture' : 'recommended',
     imageUrl: safeThumb,
     videoUrl: safeVideo,
-    artId: safeThumb ? undefined : 'user_upload',
-    uploadAccent: row.accent_color || '#f0b400',
+    uploadAccent: row.accent_color || '#e0a800',
     baseLikes: Number(row.likes_count || 0),
     baseDislikes: Number(row.dislikes_count || 0),
-    description: row.description || 'Video publicado en R&G Media.',
-    tags: ['R&G Media', category],
-    subtitles: [
-      { startSec: 0, endSec: 8, text: `Reproduciendo: ${row.title}` },
-    ],
+    description: row.description || '',
+    tags: [category, 'R&G Media'],
+    subtitles: [],
     comments: [],
   };
 }
@@ -166,7 +159,7 @@ export async function fetchVideosFromSupabase(): Promise<{
       'id, user_id, author_name, title, description, category, duration, duration_seconds, video_url, thumbnail_url, accent_color, views, likes_count, dislikes_count, created_at'
     )
     .order('created_at', { ascending: false })
-    .limit(60);
+    .limit(100);
 
   if (error) {
     if (isMissingTableError(error)) {
@@ -281,6 +274,58 @@ export async function setVideoReaction(
   };
 }
 
+export async function fetchUserSubscriptions(userId: string): Promise<SubscriptionItem[]> {
+  const { data, error } = await supabase
+    .from('subscriptions')
+    .select('channel_id, channel_name')
+    .eq('subscriber_id', userId)
+    .order('created_at', { ascending: false });
+
+  if (error || !data) return [];
+  return (data as SupabaseSubscriptionRow[]).map((row) => ({
+    channelId: row.channel_id,
+    channelName: row.channel_name,
+    avatarBg: '#2b2b2b',
+    initials: getInitials(row.channel_name),
+  }));
+}
+
+export async function toggleSubscriptionInSupabase(params: {
+  subscriberId: string;
+  channelId: string;
+  channelName: string;
+  currentlySubscribed: boolean;
+}): Promise<boolean> {
+  if (params.currentlySubscribed) {
+    const { error } = await supabase
+      .from('subscriptions')
+      .delete()
+      .eq('subscriber_id', params.subscriberId)
+      .eq('channel_id', params.channelId);
+    if (error) throw new Error(error.message);
+    return false;
+  } else {
+    const { error } = await supabase.from('subscriptions').upsert(
+      {
+        subscriber_id: params.subscriberId,
+        channel_id: params.channelId,
+        channel_name: params.channelName.trim().slice(0, 60),
+      },
+      { onConflict: 'subscriber_id,channel_id' }
+    );
+    if (error) throw new Error(error.message);
+    return true;
+  }
+}
+
+export async function fetchChannelSubscriberCount(channelId: string): Promise<number> {
+  const { data, error } = await supabase.rpc('get_channel_subscriber_count', {
+    target_channel_id: channelId,
+  });
+  if (error || typeof data !== 'number') return 0;
+  return data;
+}
+
 export function validateVideoFile(file: File): string | null {
   if (!ALLOWED_VIDEO_TYPES.has(file.type)) {
     return 'Formato de video no permitido. Usa MP4, WebM, OGG o MOV.';
@@ -321,7 +366,6 @@ export async function uploadRealVideo(params: {
     if (thumbErr) throw new Error(thumbErr);
   }
 
-  // 1. Upload video binary to 'videos' bucket
   params.onProgress?.('Subiendo archivo de video...');
   const videoPath = buildSafeStoragePath(params.userId, params.videoFile, 'mp4');
   const { error: videoUploadErr } = await supabase.storage
@@ -339,7 +383,6 @@ export async function uploadRealVideo(params: {
     .from(STORAGE_BUCKETS.videos)
     .getPublicUrl(videoPath);
 
-  // 2. Upload thumbnail if selected to 'thumbnails' bucket
   let thumbnailUrl: string | null = null;
   if (params.thumbnailFile) {
     params.onProgress?.('Subiendo miniatura...');
@@ -363,7 +406,6 @@ export async function uploadRealVideo(params: {
     thumbnailUrl = thumbUrlData.publicUrl;
   }
 
-  // 3. Insert metadata row into Postgres 'videos' table
   params.onProgress?.('Guardando información en la base de datos...');
   const durationSeconds = parseDurationToSeconds(params.duration);
   const { data, error: insertErr } = await supabase

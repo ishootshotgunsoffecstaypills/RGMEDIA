@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
-  CheckCircle2,
   Copy,
   Flag,
   MoreHorizontal,
@@ -10,44 +9,50 @@ import {
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
-import { CHANNEL_MAP, CURRENT_USER } from '../data/mockData';
 import { CommentItem, PlaylistItem, VideoItem, WatchTab } from '../types';
-import { formatSubscribers, formatViews } from '../utils/formatters';
+import { formatSubscribers, formatViews, getInitials } from '../utils/formatters';
 import { ClassicPlayer } from './ClassicPlayer';
 import { VideoThumbnail } from './VideoThumbnail';
 
 interface WatchViewProps {
   video: VideoItem;
   allVideos: VideoItem[];
+  currentUserId: string | null;
+  currentUserName: string;
   subscribedChannelIds: string[];
+  channelSubscriberCount: number;
   likedVideoIds: string[];
   dislikedVideoIds: string[];
   watchLaterIds: string[];
   customPlaylists: PlaylistItem[];
-  extraComments: CommentItem[];
+  comments: CommentItem[];
   autoplay: boolean;
   onToggleAutoplay: () => void;
   onOpenVideo: (videoId: string) => void;
-  onSelectChannel: (channelId: string) => void;
-  onToggleSubscribe: (channelId: string) => void;
+  onSelectChannel: (channelId: string, channelName: string) => void;
+  onToggleSubscribe: (channelId: string, channelName: string) => void;
   onToggleLike: (videoId: string) => void;
   onToggleDislike: (videoId: string) => void;
   onToggleWatchLater: (e: React.MouseEvent, videoId: string) => void;
   onAddComment: (videoId: string, text: string) => void;
   onCreatePlaylist: (name: string, videoId: string) => void;
   onTogglePlaylistVideo: (playlistId: string, videoId: string) => void;
+  onRequireAuth: () => void;
   onNotify: (msg: string) => void;
 }
 
 export const WatchView: React.FC<WatchViewProps> = ({
   video,
   allVideos,
+  currentUserId,
+  currentUserName,
   subscribedChannelIds,
+  channelSubscriberCount,
   likedVideoIds,
   dislikedVideoIds,
   watchLaterIds,
   customPlaylists,
-  extraComments,
+  comments,
   autoplay,
   onToggleAutoplay,
   onOpenVideo,
@@ -59,6 +64,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
   onAddComment,
   onCreatePlaylist,
   onTogglePlaylistVideo,
+  onRequireAuth,
   onNotify,
 }) => {
   const [activeTab, setActiveTab] = useState<WatchTab>('about');
@@ -66,33 +72,29 @@ export const WatchView: React.FC<WatchViewProps> = ({
   const [theaterMode, setTheaterMode] = useState(false);
   const [commentText, setCommentText] = useState('');
   const [commentFocused, setCommentFocused] = useState(false);
-  const [commentSort, setCommentSort] = useState<'top' | 'recent'>('top');
+  const [commentSort, setCommentSort] = useState<'top' | 'recent'>('recent');
   const [commentVotes, setCommentVotes] = useState<Record<string, 'like' | 'dislike'>>({});
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
   const [shareStartAt, setShareStartAt] = useState(false);
-  const [showTranscript, setShowTranscript] = useState(false);
   const [reported, setReported] = useState(false);
 
   React.useEffect(() => {
     setActiveTab('about');
     setDescExpanded(false);
-    setShowTranscript(false);
     setReported(false);
     setCommentText('');
     setCommentFocused(false);
   }, [video.id]);
 
-  const channel = CHANNEL_MAP[video.channelId] || CHANNEL_MAP['ch-tactical'];
-  const isSubscribed = subscribedChannelIds.includes(channel.id);
+  const isSubscribed = subscribedChannelIds.includes(video.authorId);
   const isLiked = likedVideoIds.includes(video.id);
   const isDisliked = dislikedVideoIds.includes(video.id);
   const isWatchLater = watchLaterIds.includes(video.id);
+  const isOwnVideo = Boolean(currentUserId && currentUserId === video.authorId);
 
-  const totalLikes = video.isRemote ? video.baseLikes : video.baseLikes + (isLiked ? 1 : 0);
-  const totalDislikes = video.isRemote
-    ? video.baseDislikes
-    : video.baseDislikes + (isDisliked ? 1 : 0);
+  const totalLikes = video.baseLikes;
+  const totalDislikes = video.baseDislikes;
   const likeTotal = totalLikes + totalDislikes;
   const likePct = likeTotal > 0 ? Math.round((totalLikes / likeTotal) * 100) : 50;
 
@@ -103,15 +105,16 @@ export const WatchView: React.FC<WatchViewProps> = ({
     return [...sameCategory, ...rest].slice(0, 12);
   }, [allVideos, video.id, video.category]);
 
-  const combinedComments = useMemo(() => {
-    const all = [...extraComments, ...video.comments];
+  const sortedComments = useMemo(() => {
     if (commentSort === 'recent') {
-      return [...all].sort((a, b) => b.timestamp - a.timestamp);
+      return [...comments].sort((a, b) => b.timestamp - a.timestamp);
     }
-    return [...all].sort((a, b) => b.likes - a.likes);
-  }, [extraComments, video.comments, commentSort]);
+    return [...comments].sort((a, b) => b.likes - a.likes);
+  }, [comments, commentSort]);
 
-  const shareUrl = `https://rgmedia.local/watch?v=${video.id}${shareStartAt ? '&t=0m09s' : ''}`;
+  const shareUrl = `${window.location.origin}/?v=${encodeURIComponent(video.id)}${
+    shareStartAt ? '&t=0m09s' : ''
+  }`;
 
   const handleCopyShare = () => {
     if (navigator.clipboard?.writeText) {
@@ -124,6 +127,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
   const handlePostComment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!currentUserId) {
+      onRequireAuth();
+      return;
+    }
     if (!commentText.trim()) return;
     onAddComment(video.id, commentText.trim());
     setCommentText('');
@@ -174,57 +181,53 @@ export const WatchView: React.FC<WatchViewProps> = ({
             />
           )}
 
-          {/* VIDEO HEADER CARD (Title, Channel, Subscribe, Views, Green/Gray Like Bar, Tabs) */}
+          {/* VIDEO HEADER CARD */}
           <section className={`rg-card px-4 pt-3.5 pb-1 ${theaterMode ? '' : 'mt-2.5'}`}>
             <h1 className="text-[20px] font-normal text-[#222] leading-[1.3] mb-3">
               {video.title}
             </h1>
 
-            {/* Channel + Subscribe / Views + Green-Gray Ratio Bar */}
             <div className="flex flex-wrap items-end justify-between gap-4 pb-3 border-b border-[#e2e2e2]">
-              {/* Left: Channel + Red Subscribe Button */}
               <div className="flex items-start gap-2.5 min-w-0">
                 <button
                   type="button"
-                  onClick={() => onSelectChannel(channel.id)}
-                  className="w-[48px] h-[48px] rounded-[2px] flex items-center justify-center text-[17px] font-bold shrink-0 hover:opacity-90"
-                  style={{ backgroundColor: channel.avatarBg, color: channel.avatarFg }}
-                  aria-label={`Ir al canal ${channel.name}`}
+                  onClick={() => onSelectChannel(video.authorId, video.authorName)}
+                  className="w-[48px] h-[48px] rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[17px] font-bold shrink-0 hover:opacity-90"
+                  aria-label={`Ir al canal ${video.authorName}`}
                 >
-                  {channel.initials}
+                  {getInitials(video.authorName)}
                 </button>
 
                 <div className="min-w-0">
                   <button
                     type="button"
-                    onClick={() => onSelectChannel(channel.id)}
+                    onClick={() => onSelectChannel(video.authorId, video.authorName)}
                     className="flex items-center gap-1 text-[13px] font-bold text-[#333] hover:text-[#167ac6]"
                   >
-                    <span className="truncate">{video.authorName || channel.name}</span>
-                    {!video.isRemote && channel.verified && (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#767676] fill-[#e5e5e5] shrink-0" />
-                    )}
+                    <span className="truncate">{video.authorName}</span>
                   </button>
 
-                  <div className="mt-1 flex items-center">
-                    <button
-                      type="button"
-                      onClick={() => onToggleSubscribe(channel.id)}
-                      className={`h-[24px] px-2.5 text-[11px] font-medium flex items-center gap-1.5 rounded-l-[2px] transition-colors ${
-                        isSubscribed
-                          ? 'bg-[#e6e6e6] hover:bg-[#dadada] text-[#555] border border-[#ccc]'
-                          : 'bg-[#ffcc00] hover:bg-[#f0b400] text-[#1a1a1a] font-bold border border-[#e0a800]'
-                      }`}
-                    >
-                      {!isSubscribed && (
-                        <span className="inline-block w-0 h-0 border-y-[3.5px] border-y-transparent border-l-[5px] border-l-[#1a1a1a]" />
-                      )}
-                      {isSubscribed ? 'Suscrito' : 'Suscribirse'}
-                    </button>
-                    <span className="h-[24px] px-2 border border-l-0 border-[#ccc] bg-[#fafafa] text-[#737373] text-[11px] flex items-center rounded-r-[2px] tabular-nums">
-                      {formatSubscribers(channel.baseSubscribers + (isSubscribed ? 1 : 0))}
-                    </span>
-                  </div>
+                  {!isOwnVideo && (
+                    <div className="mt-1 flex items-center">
+                      <button
+                        type="button"
+                        onClick={() => onToggleSubscribe(video.authorId, video.authorName)}
+                        className={`h-[24px] px-2.5 text-[11px] font-medium flex items-center gap-1.5 rounded-l-[2px] transition-colors ${
+                          isSubscribed
+                            ? 'bg-[#e6e6e6] hover:bg-[#dadada] text-[#555] border border-[#ccc]'
+                            : 'bg-[#ffcc00] hover:bg-[#f0b400] text-[#1a1a1a] font-bold border border-[#e0a800]'
+                        }`}
+                      >
+                        {!isSubscribed && (
+                          <span className="inline-block w-0 h-0 border-y-[3.5px] border-y-transparent border-l-[5px] border-l-[#1a1a1a]" />
+                        )}
+                        {isSubscribed ? 'Suscrito' : 'Suscribirse'}
+                      </button>
+                      <span className="h-[24px] px-2 border border-l-0 border-[#ccc] bg-[#fafafa] text-[#737373] text-[11px] flex items-center rounded-r-[2px] tabular-nums">
+                        {formatSubscribers(channelSubscriberCount)}
+                      </span>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -235,7 +238,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   <span className="text-[12px] text-[#767676]">vistas</span>
                 </div>
 
-                {/* Classic Green / Gray Rating Bar */}
                 <div
                   className="w-[165px] h-[3px] bg-[#ccc] mt-1.5 ml-auto overflow-hidden flex"
                   aria-label={`${likePct}% de Me gusta`}
@@ -332,7 +334,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     descExpanded ? '' : 'line-clamp-3'
                   }`}
                 >
-                  {video.description}
+                  {video.description || 'Sin descripción.'}
                 </p>
 
                 {descExpanded && (
@@ -341,8 +343,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     <dd className="text-[#167ac6]">{video.category}</dd>
                     <dt className="font-bold text-[#555]">Licencia</dt>
                     <dd className="text-[#666]">Licencia estándar de R&G Media</dd>
-                    <dt className="font-bold text-[#555]">Etiquetas</dt>
-                    <dd className="text-[#666]">{video.tags.join(' · ')}</dd>
                   </dl>
                 )}
 
@@ -393,7 +393,10 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   ))}
                 </div>
 
-                <form onSubmit={handleCreatePlaylist} className="flex items-center gap-2 pt-2 border-t border-[#eee] max-w-sm">
+                <form
+                  onSubmit={handleCreatePlaylist}
+                  className="flex items-center gap-2 pt-2 border-t border-[#eee] max-w-sm"
+                >
                   <input
                     type="text"
                     value={newPlaylistName}
@@ -424,7 +427,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                   <button
                     type="button"
                     onClick={handleCopyShare}
-                    className="px-3 py-1.5 bg-[#167ac6] hover:bg-[#126bb0] text-white text-[12px] font-bold rounded-[2px] flex items-center gap-1.5 shrink-0"
+                    className="px-3 py-1.5 bg-[#ffcc00] hover:bg-[#f0b400] border border-[#e0a800] text-[#1a1a1a] text-[12px] font-bold rounded-[2px] flex items-center gap-1.5 shrink-0"
                   >
                     {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                     {copiedLink ? 'Copiado' : 'Copiar'}
@@ -445,40 +448,18 @@ export const WatchView: React.FC<WatchViewProps> = ({
 
             {activeTab === 'more' && (
               <div className="space-y-2.5 text-[12.5px]">
-                <div className="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowTranscript((s) => !s)}
-                    className="rg-classic-btn px-3 py-1.5 text-[12px] rounded-[2px]"
-                  >
-                    {showTranscript ? 'Ocultar transcripción' : 'Mostrar transcripción'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setReported(true);
-                      onNotify('Gracias, hemos registrado tu aviso.');
-                    }}
-                    disabled={reported}
-                    className="rg-classic-btn px-3 py-1.5 text-[12px] rounded-[2px] flex items-center gap-1.5 disabled:opacity-60"
-                  >
-                    <Flag className="w-3.5 h-3.5" />
-                    {reported ? 'Video reportado' : 'Reportar'}
-                  </button>
-                </div>
-
-                {showTranscript && (
-                  <div className="mt-2 p-3 bg-[#fafafa] border border-[#e5e5e5] space-y-1.5 text-[12px]">
-                    {video.subtitles.map((cue, idx) => (
-                      <div key={idx} className="flex gap-3">
-                        <span className="text-[#167ac6] font-bold tabular-nums shrink-0">
-                          0:{cue.startSec.toString().padStart(2, '0')}
-                        </span>
-                        <span className="text-[#333]">{cue.text}</span>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setReported(true);
+                    onNotify('Gracias, hemos registrado tu aviso.');
+                  }}
+                  disabled={reported}
+                  className="rg-classic-btn px-3 py-1.5 text-[12px] rounded-[2px] flex items-center gap-1.5 disabled:opacity-60"
+                >
+                  <Flag className="w-3.5 h-3.5" />
+                  {reported ? 'Video reportado' : 'Reportar'}
+                </button>
               </div>
             )}
           </section>
@@ -487,7 +468,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
           <section className="rg-card mt-2.5 px-4 py-3.5">
             <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#e2e2e2]">
               <h2 className="text-[12px] font-bold text-[#555] tracking-[0.02em] tabular-nums">
-                TODOS LOS COMENTARIOS ({combinedComments.length})
+                TODOS LOS COMENTARIOS ({sortedComments.length})
               </h2>
               <select
                 value={commentSort}
@@ -495,67 +476,75 @@ export const WatchView: React.FC<WatchViewProps> = ({
                 aria-label="Ordenar comentarios"
                 className="text-[11px] font-bold text-[#555] bg-[#f8f8f8] border border-[#d3d3d3] px-2 py-1 rounded-[2px] focus:outline-none"
               >
-                <option value="top">Mejores comentarios</option>
                 <option value="recent">Más recientes</option>
+                <option value="top">Mejores comentarios</option>
               </select>
             </div>
 
-            {/* Composer */}
-            <form onSubmit={handlePostComment} className="mt-3.5 mb-4 flex items-start gap-2.5">
-              <div
-                className="w-[40px] h-[40px] rounded-[2px] border border-[#e0a800] flex items-center justify-center text-[13px] font-bold shrink-0"
-                style={{ backgroundColor: CURRENT_USER.avatarBg, color: CURRENT_USER.avatarFg }}
-              >
-                {CURRENT_USER.initials}
+            {currentUserId ? (
+              <form onSubmit={handlePostComment} className="mt-3.5 mb-4 flex items-start gap-2.5">
+                <div className="w-[40px] h-[40px] rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[13px] font-bold shrink-0">
+                  {getInitials(currentUserName)}
+                </div>
+                <div className="flex-1 min-w-0">
+                  <textarea
+                    rows={commentFocused || commentText ? 3 : 2}
+                    value={commentText}
+                    onFocus={() => setCommentFocused(true)}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    placeholder="Añadir un comentario público..."
+                    className="w-full px-2.5 py-2 text-[13px] text-[#222] border border-[#ccc] rounded-[2px] focus:outline-none focus:border-[#167ac6] resize-y"
+                  />
+                  {(commentFocused || commentText) && (
+                    <div className="mt-2 flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCommentText('');
+                          setCommentFocused(false);
+                        }}
+                        className="rg-classic-btn px-3 py-1 text-[12px] rounded-[2px]"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={!commentText.trim()}
+                        className="px-3 py-1 bg-[#ffcc00] hover:bg-[#f0b400] disabled:opacity-50 border border-[#e0a800] text-[#1a1a1a] text-[12px] font-bold rounded-[2px]"
+                      >
+                        Comentar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </form>
+            ) : (
+              <div className="mt-3.5 mb-4 p-3 bg-[#fafafa] border border-[#e2e2e2] flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#555]">
+                <span>Inicia sesión para publicar un comentario en este video.</span>
+                <button
+                  type="button"
+                  onClick={onRequireAuth}
+                  className="px-3 py-1 bg-[#ffcc00] hover:bg-[#f0b400] border border-[#e0a800] text-[#1a1a1a] text-[11px] font-bold rounded-[2px]"
+                >
+                  Iniciar sesión
+                </button>
               </div>
-              <div className="flex-1 min-w-0">
-                <textarea
-                  rows={commentFocused || commentText ? 3 : 2}
-                  value={commentText}
-                  onFocus={() => setCommentFocused(true)}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Añadir un comentario público..."
-                  className="w-full px-2.5 py-2 text-[13px] text-[#222] border border-[#ccc] rounded-[2px] focus:outline-none focus:border-[#167ac6] resize-y"
-                />
-                {(commentFocused || commentText) && (
-                  <div className="mt-2 flex items-center justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setCommentText('');
-                        setCommentFocused(false);
-                      }}
-                      className="rg-classic-btn px-3 py-1 text-[12px] rounded-[2px]"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={!commentText.trim()}
-                      className="px-3 py-1 bg-[#167ac6] hover:bg-[#126bb0] disabled:bg-[#a6c9e5] text-white text-[12px] font-bold rounded-[2px]"
-                    >
-                      Comentar
-                    </button>
-                  </div>
-                )}
-              </div>
-            </form>
+            )}
 
-            {/* Comment List */}
             <div className="space-y-4">
-              {combinedComments.length === 0 ? (
+              {sortedComments.length === 0 ? (
                 <p className="text-[12px] text-[#767676] py-2">
-                  Sé el primero en comentar este video.
+                  Aún no hay comentarios. ¡Sé el primero en opinar!
                 </p>
               ) : (
-                combinedComments.map((c) => {
+                sortedComments.map((c) => {
                   const vote = commentVotes[c.id];
                   const likeCount = c.likes + (vote === 'like' ? 1 : 0);
                   return (
                     <article key={c.id} className="flex items-start gap-2.5">
                       <div
                         className="w-[38px] h-[38px] rounded-[2px] flex items-center justify-center text-[12px] font-bold shrink-0"
-                        style={{ backgroundColor: c.avatarBg, color: c.avatarFg || '#ffffff' }}
+                        style={{ backgroundColor: c.avatarBg, color: c.avatarFg || '#ffcc00' }}
                       >
                         {c.initials}
                       </div>
@@ -564,9 +553,7 @@ export const WatchView: React.FC<WatchViewProps> = ({
                           <span className="font-bold text-[#167ac6]">{c.author}</span>
                           <span className="text-[#767676] text-[11px]">{c.dateLabel}</span>
                         </div>
-                        <p className="mt-0.5 text-[13px] text-[#222] leading-[1.4]">
-                          {c.text}
-                        </p>
+                        <p className="mt-0.5 text-[13px] text-[#222] leading-[1.4]">{c.text}</p>
                         <div className="mt-1.5 flex items-center gap-3 text-[11px] text-[#767676]">
                           <button
                             type="button"
@@ -588,11 +575,6 @@ export const WatchView: React.FC<WatchViewProps> = ({
                           >
                             <ThumbsDown className="w-3 h-3" />
                           </button>
-                          {c.repliesCount && c.repliesCount > 0 && (
-                            <span className="text-[#167ac6] font-bold">
-                              Ver {c.repliesCount} respuestas
-                            </span>
-                          )}
                         </div>
                       </div>
                     </article>
@@ -616,11 +598,11 @@ export const WatchView: React.FC<WatchViewProps> = ({
               <span>Auto</span>
               <span
                 className={`relative inline-flex w-[28px] h-[14px] rounded-full transition-colors ${
-                  autoplay ? 'bg-[#167ac6]' : 'bg-[#ccc]'
+                  autoplay ? 'bg-[#ffcc00]' : 'bg-[#ccc]'
                 }`}
               >
                 <span
-                  className={`absolute top-[2px] w-[10px] h-[10px] rounded-full bg-white transition-transform ${
+                  className={`absolute top-[2px] w-[10px] h-[10px] rounded-full bg-white shadow transition-transform ${
                     autoplay ? 'left-[16px]' : 'left-[2px]'
                   }`}
                 />
@@ -628,10 +610,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
             </button>
           </div>
 
-          <div className="space-y-2.5">
-            {recommendedVideos.map((rec) => {
-              const recChannel = CHANNEL_MAP[rec.channelId];
-              return (
+          {recommendedVideos.length === 0 ? (
+            <p className="py-6 text-center text-[12px] text-[#767676]">
+              Aún no hay más videos recomendados.
+            </p>
+          ) : (
+            <div className="space-y-2.5">
+              {recommendedVideos.map((rec) => (
                 <article key={rec.id} className="group flex gap-2 items-start">
                   <div className="w-[126px] xl:w-[138px] shrink-0">
                     <VideoThumbnail
@@ -650,15 +635,13 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     >
                       {rec.title}
                     </button>
-                    {recChannel && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectChannel(recChannel.id)}
-                        className="mt-0.5 block text-[11px] text-[#767676] hover:text-[#222] truncate max-w-full text-left"
-                      >
-                        por {rec.authorName || recChannel.name}
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      onClick={() => onSelectChannel(rec.authorId, rec.authorName)}
+                      className="mt-0.5 block text-[11px] text-[#767676] hover:text-[#222] truncate max-w-full text-left"
+                    >
+                      por {rec.authorName}
+                    </button>
                     <div className="text-[11px] text-[#767676] tabular-nums">
                       {formatViews(rec.views)} vistas
                     </div>
@@ -669,9 +652,9 @@ export const WatchView: React.FC<WatchViewProps> = ({
                     )}
                   </div>
                 </article>
-              );
-            })}
-          </div>
+              ))}
+            </div>
+          )}
         </aside>
       </div>
     </div>

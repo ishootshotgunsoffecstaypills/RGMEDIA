@@ -6,32 +6,29 @@ import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
 import { UploadModal } from './components/UploadModal';
 import { WatchView } from './components/WatchView';
-import { CURRENT_USER, INITIAL_SUBSCRIBED_IDS, VIDEOS } from './data/mockData';
 import { supabase } from './lib/supabase';
 import {
   ensureUserProfile,
+  fetchChannelSubscriberCount,
   fetchCommentsForVideo,
   fetchUserReactions,
+  fetchUserSubscriptions,
   fetchVideosFromSupabase,
   incrementVideoViews,
   postCommentToSupabase,
   setVideoReaction,
+  toggleSubscriptionInSupabase,
 } from './services/supabaseMedia';
-import { CommentItem, SidebarRoute, UserState, VideoItem } from './types';
+import { CommentItem, SidebarRoute, SubscriptionItem, UserState, VideoItem } from './types';
 
-const STORAGE_KEY = 'rg_media_classic_state_v1';
+const STORAGE_KEY = 'rg_media_user_prefs_v2';
 
 const DEFAULT_USER_STATE: UserState = {
-  subscribedChannelIds: INITIAL_SUBSCRIBED_IDS,
-  likedVideoIds: ['vid-animacion-cafeteria'],
+  likedVideoIds: [],
   dislikedVideoIds: [],
-  watchLaterIds: ['vid-misterio-anguilas', 'vid-bajo-estudio'],
-  historyIds: ['vid-escenas-escopetas', 'vid-animacion-cafeteria'],
-  customPlaylists: [
-    { id: 'pl-favoritos', name: 'Favoritos', videoIds: ['vid-robot-aniversario'] },
-  ],
-  commentsByVideo: {},
-  uploadedVideos: [],
+  watchLaterIds: [],
+  historyIds: [],
+  customPlaylists: [],
   autoplay: true,
 };
 
@@ -43,6 +40,8 @@ function loadInitialState(): UserState {
     return {
       ...DEFAULT_USER_STATE,
       ...parsed,
+      likedVideoIds: [],
+      dislikedVideoIds: [],
     };
   } catch {
     return DEFAULT_USER_STATE;
@@ -52,14 +51,16 @@ function loadInitialState(): UserState {
 export default function App() {
   const [userState, setUserState] = useState<UserState>(loadInitialState);
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [remoteVideos, setRemoteVideos] = useState<VideoItem[]>([]);
-  const [remoteCommentsByVideo, setRemoteCommentsByVideo] = useState<
-    Record<string, CommentItem[]>
-  >({});
+  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [loadingVideos, setLoadingVideos] = useState<boolean>(true);
+  const [subscriptions, setSubscriptions] = useState<SubscriptionItem[]>([]);
+  const [commentsByVideo, setCommentsByVideo] = useState<Record<string, CommentItem[]>>({});
+  const [channelSubCount, setChannelSubCount] = useState<number>(0);
   const [schemaReady, setSchemaReady] = useState<boolean>(true);
   const [activeVideoId, setActiveVideoId] = useState<string | null>(null);
   const [route, setRoute] = useState<SidebarRoute>('home');
   const [activeChannelId, setActiveChannelId] = useState<string | null>(null);
+  const [activeChannelName, setActiveChannelName] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true);
   const [overlaySidebarOpen, setOverlaySidebarOpen] = useState(false);
@@ -70,7 +71,7 @@ export default function App() {
   const toastTimerRef = useRef<number | null>(null);
 
   const displayName = useMemo(() => {
-    if (!authUser) return CURRENT_USER.name;
+    if (!authUser) return '';
     return (
       (authUser.user_metadata?.display_name as string | undefined)?.trim() ||
       authUser.email?.split('@')[0] ||
@@ -78,42 +79,62 @@ export default function App() {
     );
   }, [authUser]);
 
+  const subscribedChannelIds = useMemo(
+    () => subscriptions.map((s) => s.channelId),
+    [subscriptions]
+  );
+
   const showToast = (message: string) => {
     setToast(message);
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 3200);
   };
 
-  // Persist local UI library (history, watch later, sample playlists)
+  // Persist lightweight local preferences (watch later, history, custom playlists)
   useEffect(() => {
     try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(userState));
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          watchLaterIds: userState.watchLaterIds,
+          historyIds: userState.historyIds,
+          customPlaylists: userState.customPlaylists,
+          autoplay: userState.autoplay,
+        })
+      );
     } catch {
       // Ignore storage quota errors
     }
-  }, [userState]);
+  }, [
+    userState.watchLaterIds,
+    userState.historyIds,
+    userState.customPlaylists,
+    userState.autoplay,
+  ]);
 
-  // Listen to Supabase Auth session changes
+  const loadSignedInUserData = async (user: User) => {
+    await ensureUserProfile(user);
+    const [reactions, subs] = await Promise.all([
+      fetchUserReactions(user.id),
+      fetchUserSubscriptions(user.id),
+    ]);
+    setUserState((prev) => ({
+      ...prev,
+      likedVideoIds: reactions.likedIds,
+      dislikedVideoIds: reactions.dislikedIds,
+    }));
+    setSubscriptions(subs);
+  };
+
+  // Listen to Supabase Auth session
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => {
       const user = data.session?.user ?? null;
       setAuthUser(user);
       if (user) {
-        ensureUserProfile(user);
-        fetchUserReactions(user.id).then(({ likedIds, dislikedIds }) => {
-          setUserState((prev) => ({
-            ...prev,
-            likedVideoIds: Array.from(
-              new Set([...likedIds, ...prev.likedVideoIds.filter((id) => id.startsWith('vid-'))])
-            ),
-            dislikedVideoIds: Array.from(
-              new Set([
-                ...dislikedIds,
-                ...prev.dislikedVideoIds.filter((id) => id.startsWith('vid-')),
-              ])
-            ),
-          }));
-        });
+        loadSignedInUserData(user);
+      } else {
+        setSubscriptions([]);
       }
     });
 
@@ -121,16 +142,10 @@ export default function App() {
       const user = session?.user ?? null;
       setAuthUser(user);
       if (user) {
-        ensureUserProfile(user);
-        fetchUserReactions(user.id).then(({ likedIds, dislikedIds }) => {
-          setUserState((prev) => ({
-            ...prev,
-            likedVideoIds: Array.from(new Set([...likedIds, ...prev.likedVideoIds.filter((id) => id.startsWith('vid-'))])),
-            dislikedVideoIds: Array.from(
-              new Set([...dislikedIds, ...prev.dislikedVideoIds.filter((id) => id.startsWith('vid-'))])
-            ),
-          }));
-        });
+        loadSignedInUserData(user);
+      } else {
+        setSubscriptions([]);
+        setUserState((prev) => ({ ...prev, likedVideoIds: [], dislikedVideoIds: [] }));
       }
     });
 
@@ -139,51 +154,41 @@ export default function App() {
     };
   }, []);
 
-  // Load real videos from Supabase
-  const refreshRemoteVideos = async () => {
+  // Load 100% real videos from Supabase
+  const refreshVideos = async () => {
+    setLoadingVideos(true);
     const result = await fetchVideosFromSupabase();
     setSchemaReady(result.schemaReady);
-    if (result.schemaReady) {
-      setRemoteVideos(result.videos);
-    }
+    setVideos(result.schemaReady ? result.videos : []);
+    setLoadingVideos(false);
   };
 
   useEffect(() => {
-    refreshRemoteVideos();
+    refreshVideos();
   }, []);
-
-  // Support clicking notifications inside TopBar dropdown
-  useEffect(() => {
-    const onOpenFromEvent = (e: Event) => {
-      const id = (e as CustomEvent<string>).detail;
-      if (id) handleOpenVideo(id);
-    };
-    window.addEventListener('rg-open-video', onOpenFromEvent);
-    return () => window.removeEventListener('rg-open-video', onOpenFromEvent);
-  }, []);
-
-  const allVideos = useMemo(
-    () => [...remoteVideos, ...userState.uploadedVideos, ...VIDEOS],
-    [remoteVideos, userState.uploadedVideos]
-  );
 
   const activeVideo = useMemo(
-    () => (activeVideoId ? allVideos.find((v) => v.id === activeVideoId) || null : null),
-    [activeVideoId, allVideos]
+    () => (activeVideoId ? videos.find((v) => v.id === activeVideoId) || null : null),
+    [activeVideoId, videos]
   );
 
-  // Load comments & increment views when opening a remote Supabase video
+  // Load comments, increment views, and fetch channel subscriber count when opening a video
   useEffect(() => {
-    if (!activeVideo || !activeVideo.isRemote) return;
+    if (!activeVideo) return;
     const vidId = activeVideo.id;
+    const authorId = activeVideo.authorId;
 
-    fetchCommentsForVideo(vidId).then((comments) => {
-      setRemoteCommentsByVideo((prev) => ({ ...prev, [vidId]: comments }));
+    fetchCommentsForVideo(vidId).then((list) => {
+      setCommentsByVideo((prev) => ({ ...prev, [vidId]: list }));
+    });
+
+    fetchChannelSubscriberCount(authorId).then((count) => {
+      setChannelSubCount(count);
     });
 
     incrementVideoViews(vidId).then((freshViews) => {
       if (freshViews !== null) {
-        setRemoteVideos((prev) =>
+        setVideos((prev) =>
           prev.map((v) => (v.id === vidId ? { ...v, views: freshViews } : v))
         );
       }
@@ -203,6 +208,7 @@ export default function App() {
   const handleGoHome = () => {
     setActiveVideoId(null);
     setActiveChannelId(null);
+    setActiveChannelName(null);
     setRoute('home');
     setSearchQuery('');
     setOverlaySidebarOpen(false);
@@ -212,14 +218,18 @@ export default function App() {
   const handleNavigate = (nextRoute: SidebarRoute) => {
     setActiveVideoId(null);
     setRoute(nextRoute);
-    if (nextRoute !== 'channel_view') setActiveChannelId(null);
+    if (nextRoute !== 'channel_view') {
+      setActiveChannelId(null);
+      setActiveChannelName(null);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectChannel = (channelId: string) => {
+  const handleSelectChannel = (channelId: string, channelName: string) => {
     setActiveVideoId(null);
     setActiveChannelId(channelId);
-    setRoute(channelId === 'ch-my-channel' ? 'my_channel' : 'channel_view');
+    setActiveChannelName(channelName);
+    setRoute(authUser && channelId === authUser.id ? 'my_channel' : 'channel_view');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -248,107 +258,101 @@ export default function App() {
     showToast('Has cerrado sesión.');
   };
 
-  const handleToggleSubscribe = (channelId: string) => {
-    setUserState((prev) => {
-      const exists = prev.subscribedChannelIds.includes(channelId);
-      const next = exists
-        ? prev.subscribedChannelIds.filter((id) => id !== channelId)
-        : [...prev.subscribedChannelIds, channelId];
-      showToast(exists ? 'Suscripción cancelada.' : '¡Te has suscrito al canal!');
-      return { ...prev, subscribedChannelIds: next };
-    });
+  const handleToggleSubscribe = async (channelId: string, channelName: string) => {
+    if (!authUser) {
+      showToast('Inicia sesión para suscribirte a este canal.');
+      handleOpenAuth('login');
+      return;
+    }
+    if (channelId === authUser.id) return;
+
+    const currentlySubscribed = subscribedChannelIds.includes(channelId);
+    try {
+      const nowSubscribed = await toggleSubscriptionInSupabase({
+        subscriberId: authUser.id,
+        channelId,
+        channelName,
+        currentlySubscribed,
+      });
+
+      const refreshedSubs = await fetchUserSubscriptions(authUser.id);
+      setSubscriptions(refreshedSubs);
+
+      if (activeVideo?.authorId === channelId) {
+        const freshCount = await fetchChannelSubscriberCount(channelId);
+        setChannelSubCount(freshCount);
+      }
+
+      showToast(nowSubscribed ? `¡Suscrito a ${channelName}!` : 'Suscripción cancelada.');
+    } catch (err) {
+      showToast(
+        err instanceof Error
+          ? `Error de suscripción: ${err.message}`
+          : 'No se pudo actualizar la suscripción.'
+      );
+    }
   };
 
   const handleToggleLike = async (videoId: string) => {
-    const target = allVideos.find((v) => v.id === videoId);
-    if (target?.isRemote) {
-      if (!authUser) {
-        showToast('Inicia sesión para dar "Me gusta".');
-        handleOpenAuth('login');
-        return;
-      }
-      const alreadyLiked = userState.likedVideoIds.includes(videoId);
-      const nextReaction = alreadyLiked ? null : 'like';
-      try {
-        const counts = await setVideoReaction(videoId, authUser.id, nextReaction);
-        setUserState((prev) => ({
-          ...prev,
-          likedVideoIds: alreadyLiked
-            ? prev.likedVideoIds.filter((id) => id !== videoId)
-            : [videoId, ...prev.likedVideoIds],
-          dislikedVideoIds: prev.dislikedVideoIds.filter((id) => id !== videoId),
-        }));
-        if (counts) {
-          setRemoteVideos((prev) =>
-            prev.map((v) =>
-              v.id === videoId
-                ? { ...v, baseLikes: counts.likes, baseDislikes: counts.dislikes }
-                : v
-            )
-          );
-        }
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'No se pudo guardar el Me gusta.');
-      }
+    if (!authUser) {
+      showToast('Inicia sesión para dar "Me gusta".');
+      handleOpenAuth('login');
       return;
     }
-
-    setUserState((prev) => {
-      const liked = prev.likedVideoIds.includes(videoId);
-      return {
+    const alreadyLiked = userState.likedVideoIds.includes(videoId);
+    const nextReaction = alreadyLiked ? null : 'like';
+    try {
+      const counts = await setVideoReaction(videoId, authUser.id, nextReaction);
+      setUserState((prev) => ({
         ...prev,
-        likedVideoIds: liked
+        likedVideoIds: alreadyLiked
           ? prev.likedVideoIds.filter((id) => id !== videoId)
           : [videoId, ...prev.likedVideoIds],
         dislikedVideoIds: prev.dislikedVideoIds.filter((id) => id !== videoId),
-      };
-    });
+      }));
+      if (counts) {
+        setVideos((prev) =>
+          prev.map((v) =>
+            v.id === videoId
+              ? { ...v, baseLikes: counts.likes, baseDislikes: counts.dislikes }
+              : v
+          )
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo guardar el Me gusta.');
+    }
   };
 
   const handleToggleDislike = async (videoId: string) => {
-    const target = allVideos.find((v) => v.id === videoId);
-    if (target?.isRemote) {
-      if (!authUser) {
-        showToast('Inicia sesión para valorar este video.');
-        handleOpenAuth('login');
-        return;
-      }
-      const alreadyDisliked = userState.dislikedVideoIds.includes(videoId);
-      const nextReaction = alreadyDisliked ? null : 'dislike';
-      try {
-        const counts = await setVideoReaction(videoId, authUser.id, nextReaction);
-        setUserState((prev) => ({
-          ...prev,
-          dislikedVideoIds: alreadyDisliked
-            ? prev.dislikedVideoIds.filter((id) => id !== videoId)
-            : [videoId, ...prev.dislikedVideoIds],
-          likedVideoIds: prev.likedVideoIds.filter((id) => id !== videoId),
-        }));
-        if (counts) {
-          setRemoteVideos((prev) =>
-            prev.map((v) =>
-              v.id === videoId
-                ? { ...v, baseLikes: counts.likes, baseDislikes: counts.dislikes }
-                : v
-            )
-          );
-        }
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'No se pudo guardar tu valoración.');
-      }
+    if (!authUser) {
+      showToast('Inicia sesión para valorar este video.');
+      handleOpenAuth('login');
       return;
     }
-
-    setUserState((prev) => {
-      const disliked = prev.dislikedVideoIds.includes(videoId);
-      return {
+    const alreadyDisliked = userState.dislikedVideoIds.includes(videoId);
+    const nextReaction = alreadyDisliked ? null : 'dislike';
+    try {
+      const counts = await setVideoReaction(videoId, authUser.id, nextReaction);
+      setUserState((prev) => ({
         ...prev,
-        dislikedVideoIds: disliked
+        dislikedVideoIds: alreadyDisliked
           ? prev.dislikedVideoIds.filter((id) => id !== videoId)
           : [videoId, ...prev.dislikedVideoIds],
         likedVideoIds: prev.likedVideoIds.filter((id) => id !== videoId),
-      };
-    });
+      }));
+      if (counts) {
+        setVideos((prev) =>
+          prev.map((v) =>
+            v.id === videoId
+              ? { ...v, baseLikes: counts.likes, baseDislikes: counts.dislikes }
+              : v
+          )
+        );
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo guardar tu valoración.');
+    }
   };
 
   const handleToggleWatchLater = (e: React.MouseEvent, videoId: string) => {
@@ -366,50 +370,26 @@ export default function App() {
   };
 
   const handleAddComment = async (videoId: string, text: string) => {
-    const target = allVideos.find((v) => v.id === videoId);
-    if (target?.isRemote) {
-      if (!authUser) {
-        showToast('Inicia sesión para publicar comentarios.');
-        handleOpenAuth('login');
-        return;
-      }
-      try {
-        const saved = await postCommentToSupabase({
-          videoId,
-          userId: authUser.id,
-          authorName: displayName,
-          body: text,
-        });
-        setRemoteCommentsByVideo((prev) => ({
-          ...prev,
-          [videoId]: [saved, ...(prev[videoId] || [])],
-        }));
-        showToast('Comentario guardado en Supabase.');
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'No se pudo guardar el comentario.');
-      }
+    if (!authUser) {
+      showToast('Inicia sesión para publicar comentarios.');
+      handleOpenAuth('login');
       return;
     }
-
-    const newComment: CommentItem = {
-      id: `c-user-${Date.now()}`,
-      author: displayName,
-      avatarBg: CURRENT_USER.avatarBg,
-      avatarFg: CURRENT_USER.avatarFg,
-      initials: displayName.slice(0, 2).toUpperCase() || CURRENT_USER.initials,
-      dateLabel: 'hace un momento',
-      timestamp: Date.now(),
-      text,
-      likes: 0,
-    };
-    setUserState((prev) => ({
-      ...prev,
-      commentsByVideo: {
-        ...prev.commentsByVideo,
-        [videoId]: [newComment, ...(prev.commentsByVideo[videoId] || [])],
-      },
-    }));
-    showToast('Comentario publicado.');
+    try {
+      const saved = await postCommentToSupabase({
+        videoId,
+        userId: authUser.id,
+        authorName: displayName,
+        body: text,
+      });
+      setCommentsByVideo((prev) => ({
+        ...prev,
+        [videoId]: [saved, ...(prev[videoId] || [])],
+      }));
+      showToast('Comentario publicado.');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'No se pudo guardar el comentario.');
+    }
   };
 
   const handleCreatePlaylist = (name: string, videoId: string) => {
@@ -442,9 +422,9 @@ export default function App() {
   };
 
   const handlePublishVideo = (newVideo: VideoItem) => {
-    setRemoteVideos((prev) => [newVideo, ...prev]);
+    setVideos((prev) => [newVideo, ...prev]);
     setSchemaReady(true);
-    showToast('¡Video real subido y guardado en Supabase!');
+    showToast('¡Video subido y guardado en Supabase!');
     handleOpenVideo(newVideo.id);
   };
 
@@ -454,11 +434,6 @@ export default function App() {
   };
 
   const isWatchPage = Boolean(activeVideo);
-  const activeExtraComments = activeVideo
-    ? activeVideo.isRemote
-      ? remoteCommentsByVideo[activeVideo.id] || []
-      : userState.commentsByVideo[activeVideo.id] || []
-    : [];
 
   return (
     <div className="min-h-screen bg-[#f1f1f1] text-[#222]">
@@ -466,6 +441,7 @@ export default function App() {
         searchQuery={searchQuery}
         currentUser={authUser}
         displayName={displayName}
+        recentVideos={videos}
         onSearchChange={setSearchQuery}
         onSearchSubmit={handleSearchSubmit}
         onToggleSidebar={handleToggleSidebar}
@@ -473,6 +449,7 @@ export default function App() {
         onOpenUpload={() => setUploadOpen(true)}
         onOpenAuth={handleOpenAuth}
         onSignOut={handleSignOut}
+        onOpenVideo={handleOpenVideo}
         onNavigate={handleNavigate}
       />
 
@@ -480,7 +457,8 @@ export default function App() {
         <Sidebar
           activeRoute={route}
           activeChannelId={activeChannelId}
-          subscribedChannelIds={userState.subscribedChannelIds}
+          isSignedIn={Boolean(authUser)}
+          subscriptions={subscriptions}
           isOpen={desktopSidebarOpen}
           isOverlay={false}
           onNavigate={handleNavigate}
@@ -492,7 +470,8 @@ export default function App() {
       <Sidebar
         activeRoute={route}
         activeChannelId={activeChannelId}
-        subscribedChannelIds={userState.subscribedChannelIds}
+        isSignedIn={Boolean(authUser)}
+        subscriptions={subscriptions}
         isOpen={overlaySidebarOpen}
         isOverlay={true}
         onNavigate={handleNavigate}
@@ -508,12 +487,12 @@ export default function App() {
         {!schemaReady && !isWatchPage && (
           <div className="mx-3 sm:mx-5 mt-3 px-4 py-2.5 bg-[#fff9db] border border-[#e0a800] text-[12px] text-[#4a3600] flex flex-wrap items-center justify-between gap-2">
             <span>
-              Conectado a Supabase. Ejecuta el script SQL en el SQL Editor para habilitar la
-              subida real, vistas, likes y comentarios persistentes.
+              No se encontraron las tablas en Supabase. Ejecuta el script SQL en el SQL Editor
+              para habilitar videos, suscripciones, vistas, likes y comentarios.
             </span>
             <button
               type="button"
-              onClick={refreshRemoteVideos}
+              onClick={refreshVideos}
               className="rg-classic-btn px-2.5 py-1 text-[11px] font-bold rounded-[2px]"
             >
               Reintentar
@@ -524,13 +503,16 @@ export default function App() {
         {activeVideo ? (
           <WatchView
             video={activeVideo}
-            allVideos={allVideos}
-            subscribedChannelIds={userState.subscribedChannelIds}
+            allVideos={videos}
+            currentUserId={authUser?.id ?? null}
+            currentUserName={displayName}
+            subscribedChannelIds={subscribedChannelIds}
+            channelSubscriberCount={channelSubCount}
             likedVideoIds={userState.likedVideoIds}
             dislikedVideoIds={userState.dislikedVideoIds}
             watchLaterIds={userState.watchLaterIds}
             customPlaylists={userState.customPlaylists}
-            extraComments={activeExtraComments}
+            comments={commentsByVideo[activeVideo.id] || []}
             autoplay={userState.autoplay}
             onToggleAutoplay={() =>
               setUserState((prev) => ({ ...prev, autoplay: !prev.autoplay }))
@@ -544,6 +526,7 @@ export default function App() {
             onAddComment={handleAddComment}
             onCreatePlaylist={handleCreatePlaylist}
             onTogglePlaylistVideo={handleTogglePlaylistVideo}
+            onRequireAuth={() => handleOpenAuth('login')}
             onNotify={showToast}
           />
         ) : (
@@ -551,9 +534,13 @@ export default function App() {
             <HomeFeed
               route={route}
               activeChannelId={activeChannelId}
+              activeChannelName={activeChannelName}
+              currentUserId={authUser?.id ?? null}
+              currentUserName={displayName}
               searchQuery={searchQuery}
-              allVideos={allVideos}
-              subscribedChannelIds={userState.subscribedChannelIds}
+              allVideos={videos}
+              loading={loadingVideos}
+              subscribedChannelIds={subscribedChannelIds}
               watchLaterIds={userState.watchLaterIds}
               historyIds={userState.historyIds}
               likedVideoIds={userState.likedVideoIds}
@@ -563,6 +550,7 @@ export default function App() {
               onToggleSubscribe={handleToggleSubscribe}
               onClearHistory={handleClearHistory}
               onOpenUpload={() => setUploadOpen(true)}
+              onRequireAuth={() => handleOpenAuth('login')}
             />
           </div>
         )}

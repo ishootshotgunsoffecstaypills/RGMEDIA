@@ -1,6 +1,5 @@
 import React, { useState } from 'react';
 import {
-  CheckCircle2,
   ChevronRight,
   Clock,
   Film,
@@ -12,38 +11,41 @@ import {
   Telescope,
   ThumbsUp,
   Trash2,
+  Upload,
 } from 'lucide-react';
-import { CHANNEL_MAP } from '../data/mockData';
 import { SidebarRoute, VideoItem } from '../types';
-import { formatSubscribers, formatViews } from '../utils/formatters';
+import { formatViews, getInitials } from '../utils/formatters';
 import { VideoThumbnail } from './VideoThumbnail';
 
 interface HomeFeedProps {
   route: SidebarRoute;
   activeChannelId: string | null;
+  activeChannelName: string | null;
+  currentUserId: string | null;
+  currentUserName: string;
   searchQuery: string;
   allVideos: VideoItem[];
+  loading: boolean;
   subscribedChannelIds: string[];
   watchLaterIds: string[];
   historyIds: string[];
   likedVideoIds: string[];
   onOpenVideo: (videoId: string) => void;
-  onSelectChannel: (channelId: string) => void;
+  onSelectChannel: (channelId: string, channelName: string) => void;
   onToggleWatchLater: (e: React.MouseEvent, videoId: string) => void;
-  onToggleSubscribe: (channelId: string) => void;
+  onToggleSubscribe: (channelId: string, channelName: string) => void;
   onClearHistory: () => void;
   onOpenUpload: () => void;
+  onRequireAuth: () => void;
 }
 
 const VideoGridCard: React.FC<{
   video: VideoItem;
   isWatchLater: boolean;
   onOpenVideo: (videoId: string) => void;
-  onSelectChannel: (channelId: string) => void;
+  onSelectChannel: (channelId: string, channelName: string) => void;
   onToggleWatchLater: (e: React.MouseEvent, videoId: string) => void;
 }> = ({ video, isWatchLater, onOpenVideo, onSelectChannel, onToggleWatchLater }) => {
-  const channel = CHANNEL_MAP[video.channelId];
-
   return (
     <article className="group flex flex-col min-w-0">
       <VideoThumbnail
@@ -63,21 +65,13 @@ const VideoGridCard: React.FC<{
           {video.title}
         </button>
 
-        {channel && (
-          <button
-            type="button"
-            onClick={() => onSelectChannel(channel.id)}
-            className="mt-1 flex items-center gap-1 text-[11px] text-[#767676] hover:text-[#222] text-left truncate max-w-full"
-          >
-            <span className="truncate">{video.authorName || channel.name}</span>
-            {channel.verified && (
-              <CheckCircle2
-                className="w-3 h-3 text-[#767676] shrink-0 fill-[#e5e5e5]"
-                aria-label="Canal verificado"
-              />
-            )}
-          </button>
-        )}
+        <button
+          type="button"
+          onClick={() => onSelectChannel(video.authorId, video.authorName)}
+          className="mt-1 flex items-center gap-1 text-[11px] text-[#767676] hover:text-[#222] text-left truncate max-w-full"
+        >
+          <span className="truncate">{video.authorName}</span>
+        </button>
 
         <div className="text-[11px] text-[#767676] leading-[1.35] truncate tabular-nums">
           <span>{formatViews(video.views)} vistas</span>
@@ -92,8 +86,12 @@ const VideoGridCard: React.FC<{
 export const HomeFeed: React.FC<HomeFeedProps> = ({
   route,
   activeChannelId,
+  activeChannelName,
+  currentUserId,
+  currentUserName,
   searchQuery,
   allVideos,
+  loading,
   subscribedChannelIds,
   watchLaterIds,
   historyIds,
@@ -104,6 +102,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
   onToggleSubscribe,
   onClearHistory,
   onOpenUpload,
+  onRequireAuth,
 }) => {
   const [expandedShelf, setExpandedShelf] = useState<string | null>(null);
 
@@ -114,6 +113,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     subtitle?: string,
     icon?: React.ReactNode
   ) => {
+    if (videos.length === 0) return null;
     const isExpanded = expandedShelf === key;
     const shown = isExpanded ? videos : videos.slice(0, 6);
 
@@ -159,102 +159,147 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     );
   };
 
-  // HOME FEED (Exact Photo 1 Structure)
+  // HOME FEED (100% real Supabase videos)
   if (route === 'home') {
-    const recommended = allVideos.filter((v) => v.shelf === 'recommended');
-    const newForYou = allVideos.filter((v) => v.shelf === 'newForYou');
-    const gaming = allVideos.filter((v) => v.shelf === 'gaming');
-    const musicCulture = allVideos.filter((v) => v.shelf === 'musicCulture');
+    if (loading) {
+      return (
+        <div className="max-w-[1280px] mx-auto">
+          <section className="rg-card px-6 py-16 text-center text-[13px] text-[#767676]">
+            Cargando videos desde Supabase...
+          </section>
+        </div>
+      );
+    }
+
+    if (allVideos.length === 0) {
+      return (
+        <div className="max-w-[1280px] mx-auto">
+          <section className="rg-card px-6 py-20 text-center flex flex-col items-center justify-center">
+            <div className="w-14 h-14 rounded-[4px] bg-[#fff9db] border border-[#e0a800] flex items-center justify-center text-[#a67400] mb-4">
+              <Upload className="w-6 h-6" />
+            </div>
+            <h1 className="text-[18px] font-bold text-[#222] mb-2">
+              Aún no hay videos subidos. ¡Sé el primero en subir uno!
+            </h1>
+            <p className="text-[13px] text-[#767676] max-w-md mb-5">
+              Los videos y miniaturas que subas se guardarán en Supabase y aparecerán aquí para
+              toda la comunidad.
+            </p>
+            <button
+              type="button"
+              onClick={onOpenUpload}
+              className="px-4 py-2 bg-[#ffcc00] hover:bg-[#f0b400] border border-[#e0a800] text-[#1a1a1a] text-[13px] font-bold rounded-[2px] flex items-center gap-2"
+            >
+              <Upload className="w-4 h-4" />
+              Subir video
+            </button>
+          </section>
+        </div>
+      );
+    }
+
+    const recommended = allVideos;
+    const recent = [...allVideos].slice(0, 6);
+    const gaming = allVideos.filter((v) => v.category === 'Gaming');
+    const musicCulture = allVideos.filter(
+      (v) => v.category === 'Música' || v.category === 'Cine y Animación'
+    );
 
     return (
       <div className="max-w-[1440px] mx-auto">
         {renderShelf('recommended', 'Recomendados', recommended)}
-        {renderShelf('newForYou', 'Nuevos para ti', newForYou)}
-        {renderShelf(
-          'gaming',
-          'Gaming',
-          gaming,
-          undefined,
-          <span className="w-[20px] h-[20px] bg-[#333] text-white flex items-center justify-center rounded-[2px] shrink-0">
-            <Gamepad2 className="w-3.5 h-3.5" />
-          </span>
-        )}
-        {renderShelf(
-          'musicCulture',
-          'Música y cultura',
-          musicCulture,
-          'Videos recomendados para ti'
-        )}
+        {allVideos.length > 6 && renderShelf('newForYou', 'Nuevos para ti', recent)}
+        {gaming.length > 0 &&
+          renderShelf(
+            'gaming',
+            'Gaming',
+            gaming,
+            undefined,
+            <span className="w-[20px] h-[20px] bg-[#333] text-white flex items-center justify-center rounded-[2px] shrink-0">
+              <Gamepad2 className="w-3.5 h-3.5" />
+            </span>
+          )}
+        {musicCulture.length > 0 &&
+          renderShelf(
+            'musicCulture',
+            'Música y cultura',
+            musicCulture,
+            'Videos subidos en R&G Media'
+          )}
       </div>
     );
   }
 
   // CHANNEL VIEW / MY CHANNEL
   if (route === 'my_channel' || (route === 'channel_view' && activeChannelId)) {
-    const targetId = route === 'my_channel' ? 'ch-my-channel' : activeChannelId!;
-    const channel = CHANNEL_MAP[targetId] || CHANNEL_MAP['ch-my-channel'];
-    const channelVideos = allVideos.filter((v) => v.channelId === channel.id);
-    const isSubscribed = subscribedChannelIds.includes(channel.id);
-    const isMine = channel.id === 'ch-my-channel';
+    const isMine = route === 'my_channel';
+
+    if (isMine && !currentUserId) {
+      return (
+        <div className="max-w-[1280px] mx-auto">
+          <section className="rg-card px-6 py-16 text-center space-y-3">
+            <h1 className="text-[17px] font-bold text-[#222]">Mi canal</h1>
+            <p className="text-[13px] text-[#767676]">
+              Inicia sesión para ver tu canal y administrar los videos que has subido.
+            </p>
+            <button
+              type="button"
+              onClick={onRequireAuth}
+              className="px-4 py-2 bg-[#ffcc00] hover:bg-[#f0b400] border border-[#e0a800] text-[#1a1a1a] text-[12px] font-bold rounded-[2px]"
+            >
+              Iniciar sesión
+            </button>
+          </section>
+        </div>
+      );
+    }
+
+    const targetId = isMine ? currentUserId! : activeChannelId!;
+    const channelVideos = allVideos.filter((v) => v.authorId === targetId);
+    const displayChannelName = isMine
+      ? currentUserName
+      : activeChannelName || channelVideos[0]?.authorName || 'Canal R&G';
+    const isSubscribed = subscribedChannelIds.includes(targetId);
+    const isOwnViewedChannel = Boolean(currentUserId && currentUserId === targetId);
 
     return (
       <div className="max-w-[1280px] mx-auto">
         <div className="rg-card mb-3 overflow-hidden">
-          <div
-            className="h-[110px] sm:h-[140px] w-full flex items-end px-5 pb-3"
-            style={{
-              background: `linear-gradient(120deg, ${channel.bannerColor} 0%, #111 100%)`,
-            }}
-          >
-            <div className="text-white/90 text-[12px] max-w-xl hidden sm:block">
-              {channel.description}
-            </div>
-          </div>
+          <div className="h-[110px] sm:h-[130px] w-full bg-gradient-to-r from-[#222] via-[#3a3210] to-[#111] flex items-end px-5 pb-3" />
 
           <div className="px-5 py-3 flex flex-wrap items-center justify-between gap-4 border-b border-[#e2e2e2]">
             <div className="flex items-center gap-3">
-              <div
-                className="w-12 h-12 rounded-[2px] flex items-center justify-center text-white text-[18px] font-bold shrink-0"
-                style={{ backgroundColor: channel.avatarBg, color: channel.avatarFg }}
-              >
-                {channel.initials}
+              <div className="w-12 h-12 rounded-[2px] bg-[#ffcc00] border border-[#e0a800] text-[#1a1a1a] flex items-center justify-center text-[18px] font-bold shrink-0">
+                {getInitials(displayChannelName)}
               </div>
               <div>
-                <div className="flex items-center gap-1.5">
-                  <h1 className="text-[19px] font-normal text-[#222]">{channel.name}</h1>
-                  {channel.verified && (
-                    <CheckCircle2 className="w-4 h-4 text-[#767676] fill-[#e5e5e5]" />
-                  )}
-                </div>
-                <p className="text-[12px] text-[#767676]">{channel.handle}</p>
+                <h1 className="text-[19px] font-normal text-[#222]">{displayChannelName}</h1>
+                <p className="text-[12px] text-[#767676] tabular-nums">
+                  {channelVideos.length} video{channelVideos.length === 1 ? '' : 's'}
+                </p>
               </div>
             </div>
 
-            {isMine ? (
+            {isOwnViewedChannel ? (
               <button
                 type="button"
                 onClick={onOpenUpload}
-                className="px-3.5 py-1.5 bg-[#167ac6] hover:bg-[#126bb0] text-white text-[12px] font-bold rounded-[2px]"
+                className="px-3.5 py-1.5 bg-[#ffcc00] hover:bg-[#f0b400] border border-[#e0a800] text-[#1a1a1a] text-[12px] font-bold rounded-[2px]"
               >
                 Subir video
               </button>
             ) : (
-              <div className="flex items-center">
-                <button
-                  type="button"
-                  onClick={() => onToggleSubscribe(channel.id)}
-                  className={`h-[26px] px-3 text-[12px] font-medium rounded-l-[2px] transition-colors ${
-                    isSubscribed
-                      ? 'bg-[#e6e6e6] hover:bg-[#dcdcdc] text-[#555] border border-[#ccc]'
-                      : 'bg-[#ffcc00] hover:bg-[#f0b400] text-[#1a1a1a] font-bold border border-[#e0a800]'
-                  }`}
-                >
-                  {isSubscribed ? 'Suscrito' : 'Suscribirse'}
-                </button>
-                <span className="h-[26px] px-2 border border-l-0 border-[#ccc] bg-[#fafafa] text-[#737373] text-[11px] flex items-center rounded-r-[2px] tabular-nums">
-                  {formatSubscribers(channel.baseSubscribers + (isSubscribed ? 1 : 0))}
-                </span>
-              </div>
+              <button
+                type="button"
+                onClick={() => onToggleSubscribe(targetId, displayChannelName)}
+                className={`h-[26px] px-3 text-[12px] font-medium rounded-[2px] transition-colors ${
+                  isSubscribed
+                    ? 'bg-[#e6e6e6] hover:bg-[#dcdcdc] text-[#555] border border-[#ccc]'
+                    : 'bg-[#ffcc00] hover:bg-[#f0b400] text-[#1a1a1a] font-bold border border-[#e0a800]'
+                }`}
+              >
+                {isSubscribed ? 'Suscrito' : 'Suscribirse'}
+              </button>
             )}
           </div>
 
@@ -264,8 +309,8 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
             </h2>
             {channelVideos.length === 0 ? (
               <div className="py-10 text-center text-[#767676] text-[13px]">
-                <p className="mb-3">Todavía no has subido ningún video a tu canal.</p>
-                {isMine && (
+                <p className="mb-3">Todavía no hay videos subidos en este canal.</p>
+                {isOwnViewedChannel && (
                   <button
                     type="button"
                     onClick={onOpenUpload}
@@ -307,11 +352,14 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       pageTitle = 'Tendencias';
       pageIcon = <Flame className="w-4 h-4 text-[#d99b00]" />;
       filteredVideos = [...allVideos].sort((a, b) => b.views - a.views);
+      emptyText = 'Aún no hay videos subidos. ¡Sé el primero en subir uno!';
       break;
     case 'subscriptions':
       pageTitle = 'Suscripciones';
-      filteredVideos = allVideos.filter((v) => subscribedChannelIds.includes(v.channelId));
-      emptyText = 'Suscríbete a algún canal para ver sus últimos videos aquí.';
+      filteredVideos = allVideos.filter((v) => subscribedChannelIds.includes(v.authorId));
+      emptyText = currentUserId
+        ? 'No hay videos de los canales a los que estás suscrito todavía.'
+        : 'Inicia sesión para ver videos de tus suscripciones.';
       break;
     case 'history':
       pageTitle = 'Historial de reproducción';
@@ -319,7 +367,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       filteredVideos = historyIds
         .map((id) => allVideos.find((v) => v.id === id))
         .filter((v): v is VideoItem => Boolean(v));
-      emptyText = 'Aún no has reproducido ningún video. Haz clic en cualquier miniatura para empezar.';
+      emptyText = 'Aún no has reproducido ningún video.';
       if (filteredVideos.length > 0) {
         headerAction = (
           <button
@@ -339,7 +387,7 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       filteredVideos = watchLaterIds
         .map((id) => allVideos.find((v) => v.id === id))
         .filter((v): v is VideoItem => Boolean(v));
-      emptyText = 'No tienes videos guardados. Pasa el cursor sobre una miniatura y pulsa el icono de reloj.';
+      emptyText = 'No tienes videos guardados en Ver más tarde.';
       break;
     case 'liked':
       pageTitle = 'Videos que me gustan';
@@ -353,21 +401,25 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       pageTitle = 'Gaming';
       pageIcon = <Gamepad2 className="w-4 h-4 text-[#333]" />;
       filteredVideos = allVideos.filter((v) => v.category === 'Gaming');
+      emptyText = 'Aún no hay videos en la categoría Gaming.';
       break;
     case 'category_music':
       pageTitle = 'Música';
       pageIcon = <Music className="w-4 h-4 text-[#333]" />;
       filteredVideos = allVideos.filter((v) => v.category === 'Música');
+      emptyText = 'Aún no hay videos en la categoría Música.';
       break;
     case 'category_cinema':
       pageTitle = 'Cine y Animación';
       pageIcon = <Film className="w-4 h-4 text-[#333]" />;
       filteredVideos = allVideos.filter((v) => v.category === 'Cine y Animación');
+      emptyText = 'Aún no hay videos en la categoría Cine y Animación.';
       break;
     case 'category_science':
       pageTitle = 'Ciencia y Naturaleza';
       pageIcon = <Telescope className="w-4 h-4 text-[#333]" />;
       filteredVideos = allVideos.filter((v) => v.category === 'Ciencia y Tecnología');
+      emptyText = 'Aún no hay videos en la categoría Ciencia y Naturaleza.';
       break;
     case 'search': {
       const q = searchQuery.trim().toLowerCase();
@@ -375,12 +427,11 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
       pageIcon = <Search className="w-4 h-4 text-[#666]" />;
       filteredVideos = allVideos.filter((v) => {
         if (!q) return true;
-        const ch = CHANNEL_MAP[v.channelId]?.name.toLowerCase() || '';
         return (
           v.title.toLowerCase().includes(q) ||
           v.description.toLowerCase().includes(q) ||
           v.category.toLowerCase().includes(q) ||
-          ch.includes(q)
+          v.authorName.toLowerCase().includes(q)
         );
       });
       emptyText = `No encontramos videos que coincidan con "${searchQuery.trim()}".`;
@@ -388,7 +439,6 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
     }
   }
 
-  // Search and Trending/History use classic horizontal list feel for variety while remaining authentic
   const useHorizontalList = route === 'search' || route === 'trending' || route === 'history';
 
   return (
@@ -405,55 +455,56 @@ export const HomeFeed: React.FC<HomeFeedProps> = ({
           {headerAction}
         </div>
 
-        {filteredVideos.length === 0 ? (
+        {loading ? (
+          <div className="py-12 text-center text-[13px] text-[#767676]">
+            Cargando videos desde Supabase...
+          </div>
+        ) : filteredVideos.length === 0 ? (
           <div className="py-12 text-center text-[13px] text-[#767676]">{emptyText}</div>
         ) : useHorizontalList ? (
           <div className="space-y-3.5">
-            {filteredVideos.map((video) => {
-              const ch = CHANNEL_MAP[video.channelId];
-              return (
-                <article
-                  key={video.id}
-                  className="group flex flex-col sm:flex-row gap-3 pb-3.5 border-b border-[#f0f0f0] last:border-b-0 last:pb-0"
-                >
-                  <div className="w-full sm:w-[210px] shrink-0">
-                    <VideoThumbnail
-                      video={video}
-                      isWatchLater={watchLaterIds.includes(video.id)}
-                      onToggleWatchLater={onToggleWatchLater}
-                      onClick={() => onOpenVideo(video.id)}
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1">
+            {filteredVideos.map((video) => (
+              <article
+                key={video.id}
+                className="group flex flex-col sm:flex-row gap-3 pb-3.5 border-b border-[#f0f0f0] last:border-b-0 last:pb-0"
+              >
+                <div className="w-full sm:w-[210px] shrink-0">
+                  <VideoThumbnail
+                    video={video}
+                    isWatchLater={watchLaterIds.includes(video.id)}
+                    onToggleWatchLater={onToggleWatchLater}
+                    onClick={() => onOpenVideo(video.id)}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    onClick={() => onOpenVideo(video.id)}
+                    className="text-left text-[15px] font-bold text-[#167ac6] hover:underline leading-[1.3] line-clamp-2"
+                  >
+                    {video.title}
+                  </button>
+                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-[#767676] tabular-nums">
                     <button
                       type="button"
-                      onClick={() => onOpenVideo(video.id)}
-                      className="text-left text-[15px] font-bold text-[#167ac6] hover:underline leading-[1.3] line-clamp-2"
+                      onClick={() => onSelectChannel(video.authorId, video.authorName)}
+                      className="hover:text-[#222] font-medium"
                     >
-                      {video.title}
+                      {video.authorName}
                     </button>
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[12px] text-[#767676] tabular-nums">
-                      {ch && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectChannel(ch.id)}
-                          className="hover:text-[#222] font-medium"
-                        >
-                          {ch.name}
-                        </button>
-                      )}
-                      <span aria-hidden="true">·</span>
-                      <span>{formatViews(video.views)} vistas</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{video.publishedAgo}</span>
-                    </div>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatViews(video.views)} vistas</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{video.publishedAgo}</span>
+                  </div>
+                  {video.description && (
                     <p className="mt-1.5 text-[12px] text-[#555] leading-[1.45] line-clamp-2 max-w-2xl">
                       {video.description}
                     </p>
-                  </div>
-                </article>
-              );
-            })}
+                  )}
+                </div>
+              </article>
+            ))}
           </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-x-2.5 gap-y-4">
