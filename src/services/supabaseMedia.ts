@@ -1,0 +1,396 @@
+import type { User } from '@supabase/supabase-js';
+import {
+  ALLOWED_IMAGE_TYPES,
+  ALLOWED_VIDEO_TYPES,
+  buildSafeStoragePath,
+  isMissingTableError,
+  MAX_THUMBNAIL_BYTES,
+  MAX_VIDEO_BYTES,
+  sanitizeMediaUrl,
+  STORAGE_BUCKETS,
+  supabase,
+} from '../lib/supabase';
+import { CommentItem, VideoCategory, VideoItem } from '../types';
+import { parseDurationToSeconds } from '../utils/formatters';
+
+export interface SupabaseVideoRow {
+  id: string;
+  user_id: string | null;
+  author_name: string | null;
+  title: string;
+  description: string | null;
+  category: string | null;
+  duration: string | null;
+  duration_seconds: number | null;
+  video_url: string | null;
+  thumbnail_url: string | null;
+  accent_color: string | null;
+  views: number | null;
+  likes_count: number | null;
+  dislikes_count: number | null;
+  created_at: string;
+}
+
+export interface SupabaseCommentRow {
+  id: string;
+  video_id: string;
+  user_id: string | null;
+  author_name: string;
+  body: string;
+  likes_count: number | null;
+  created_at: string;
+}
+
+function getInitials(name: string): string {
+  const clean = name.trim();
+  if (!clean) return 'RG';
+  const parts = clean.split(/\s+/);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
+function formatRelativeEs(isoDate: string): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - new Date(isoDate).getTime()) / 1000));
+  if (diffSec < 60) return 'hace un momento';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `hace ${mins} min`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `hace ${hrs} h`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `hace ${days} día${days === 1 ? '' : 's'}`;
+  const months = Math.floor(days / 30);
+  if (months < 12) return `hace ${months} mes${months === 1 ? '' : 'es'}`;
+  const years = Math.floor(months / 12);
+  return `hace ${years} año${years === 1 ? '' : 's'}`;
+}
+
+function mapVideoRow(row: SupabaseVideoRow): VideoItem {
+  const duration = row.duration || '0:30';
+  const durationSeconds = row.duration_seconds || parseDurationToSeconds(duration);
+  const categoryValues: VideoCategory[] = [
+    'Recomendados',
+    'Gaming',
+    'Música',
+    'Cine y Animación',
+    'Ciencia y Tecnología',
+    'Entretenimiento',
+  ];
+  const category = categoryValues.includes(row.category as VideoCategory)
+    ? (row.category as VideoCategory)
+    : 'Entretenimiento';
+
+  const safeThumb = sanitizeMediaUrl(row.thumbnail_url);
+  const safeVideo = sanitizeMediaUrl(row.video_url);
+
+  return {
+    id: row.id,
+    title: row.title,
+    channelId: 'ch-my-channel',
+    authorId: row.user_id || undefined,
+    authorName: row.author_name || 'R&G Usuario',
+    views: Number(row.views || 0),
+    publishedAgo: formatRelativeEs(row.created_at),
+    publishedDate: new Date(row.created_at).toLocaleDateString('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }),
+    duration,
+    durationSeconds,
+    isHD: true,
+    isNew: true,
+    isRemote: true,
+    category,
+    shelf: 'newForYou',
+    imageUrl: safeThumb,
+    videoUrl: safeVideo,
+    artId: safeThumb ? undefined : 'user_upload',
+    uploadAccent: row.accent_color || '#f0b400',
+    baseLikes: Number(row.likes_count || 0),
+    baseDislikes: Number(row.dislikes_count || 0),
+    description: row.description || 'Video publicado en R&G Media.',
+    tags: ['R&G Media', category],
+    subtitles: [
+      { startSec: 0, endSec: 8, text: `Reproduciendo: ${row.title}` },
+    ],
+    comments: [],
+  };
+}
+
+function mapCommentRow(row: SupabaseCommentRow): CommentItem {
+  return {
+    id: row.id,
+    author: row.author_name,
+    avatarBg: '#2b2b2b',
+    avatarFg: '#ffcc00',
+    initials: getInitials(row.author_name),
+    dateLabel: formatRelativeEs(row.created_at),
+    timestamp: new Date(row.created_at).getTime(),
+    text: row.body,
+    likes: Number(row.likes_count || 0),
+  };
+}
+
+export async function ensureUserProfile(user: User, displayName?: string): Promise<void> {
+  const cleanName = (
+    displayName ||
+    (user.user_metadata?.display_name as string | undefined) ||
+    user.email?.split('@')[0] ||
+    'Usuario R&G'
+  ).trim();
+
+  const { error } = await supabase.from('profiles').upsert(
+    {
+      id: user.id,
+      display_name: cleanName.slice(0, 60),
+      avatar_color: '#ffcc00',
+    },
+    { onConflict: 'id' }
+  );
+
+  if (error && !isMissingTableError(error)) {
+    console.warn('No se pudo sincronizar el perfil:', error.message);
+  }
+}
+
+export async function fetchVideosFromSupabase(): Promise<{
+  videos: VideoItem[];
+  schemaReady: boolean;
+  error?: string;
+}> {
+  const { data, error } = await supabase
+    .from('videos')
+    .select(
+      'id, user_id, author_name, title, description, category, duration, duration_seconds, video_url, thumbnail_url, accent_color, views, likes_count, dislikes_count, created_at'
+    )
+    .order('created_at', { ascending: false })
+    .limit(60);
+
+  if (error) {
+    if (isMissingTableError(error)) {
+      return { videos: [], schemaReady: false };
+    }
+    return { videos: [], schemaReady: false, error: error.message };
+  }
+
+  return {
+    videos: (data as SupabaseVideoRow[]).map(mapVideoRow),
+    schemaReady: true,
+  };
+}
+
+export async function fetchCommentsForVideo(videoId: string): Promise<CommentItem[]> {
+  const { data, error } = await supabase
+    .from('comments')
+    .select('id, video_id, user_id, author_name, body, likes_count, created_at')
+    .eq('video_id', videoId)
+    .order('created_at', { ascending: false })
+    .limit(100);
+
+  if (error || !data) return [];
+  return (data as SupabaseCommentRow[]).map(mapCommentRow);
+}
+
+export async function postCommentToSupabase(params: {
+  videoId: string;
+  userId: string;
+  authorName: string;
+  body: string;
+}): Promise<CommentItem> {
+  const cleanBody = params.body.trim().slice(0, 1000);
+  if (!cleanBody) throw new Error('El comentario no puede estar vacío.');
+
+  const { data, error } = await supabase
+    .from('comments')
+    .insert({
+      video_id: params.videoId,
+      user_id: params.userId,
+      author_name: params.authorName.trim().slice(0, 60),
+      body: cleanBody,
+    })
+    .select('id, video_id, user_id, author_name, body, likes_count, created_at')
+    .single();
+
+  if (error) throw new Error(error.message);
+  return mapCommentRow(data as SupabaseCommentRow);
+}
+
+export async function incrementVideoViews(videoId: string): Promise<number | null> {
+  const { data, error } = await supabase.rpc('increment_video_views', {
+    target_video_id: videoId,
+  });
+  if (error) return null;
+  return typeof data === 'number' ? data : null;
+}
+
+export async function fetchUserReactions(userId: string): Promise<{
+  likedIds: string[];
+  dislikedIds: string[];
+}> {
+  const { data, error } = await supabase
+    .from('video_reactions')
+    .select('video_id, reaction')
+    .eq('user_id', userId);
+
+  if (error || !data) return { likedIds: [], dislikedIds: [] };
+  const likedIds: string[] = [];
+  const dislikedIds: string[] = [];
+  for (const row of data as { video_id: string; reaction: 'like' | 'dislike' }[]) {
+    if (row.reaction === 'like') likedIds.push(row.video_id);
+    if (row.reaction === 'dislike') dislikedIds.push(row.video_id);
+  }
+  return { likedIds, dislikedIds };
+}
+
+export async function setVideoReaction(
+  videoId: string,
+  userId: string,
+  reaction: 'like' | 'dislike' | null
+): Promise<{ likes: number; dislikes: number } | null> {
+  if (reaction === null) {
+    const { error } = await supabase
+      .from('video_reactions')
+      .delete()
+      .eq('video_id', videoId)
+      .eq('user_id', userId);
+    if (error) throw new Error(error.message);
+  } else {
+    const { error } = await supabase.from('video_reactions').upsert(
+      {
+        video_id: videoId,
+        user_id: userId,
+        reaction,
+      },
+      { onConflict: 'video_id,user_id' }
+    );
+    if (error) throw new Error(error.message);
+  }
+
+  const { data } = await supabase
+    .from('videos')
+    .select('likes_count, dislikes_count')
+    .eq('id', videoId)
+    .single();
+
+  if (!data) return null;
+  return {
+    likes: Number(data.likes_count || 0),
+    dislikes: Number(data.dislikes_count || 0),
+  };
+}
+
+export function validateVideoFile(file: File): string | null {
+  if (!ALLOWED_VIDEO_TYPES.has(file.type)) {
+    return 'Formato de video no permitido. Usa MP4, WebM, OGG o MOV.';
+  }
+  if (file.size > MAX_VIDEO_BYTES) {
+    return 'El archivo de video supera el límite de 100 MB.';
+  }
+  return null;
+}
+
+export function validateThumbnailFile(file: File): string | null {
+  if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+    return 'Formato de miniatura no permitido. Usa JPG, PNG, WebP o GIF.';
+  }
+  if (file.size > MAX_THUMBNAIL_BYTES) {
+    return 'La miniatura supera el límite de 5 MB.';
+  }
+  return null;
+}
+
+export async function uploadRealVideo(params: {
+  userId: string;
+  authorName: string;
+  title: string;
+  description: string;
+  category: VideoCategory;
+  duration: string;
+  accentColor: string;
+  videoFile: File;
+  thumbnailFile?: File | null;
+  onProgress?: (label: string) => void;
+}): Promise<VideoItem> {
+  const videoErr = validateVideoFile(params.videoFile);
+  if (videoErr) throw new Error(videoErr);
+
+  if (params.thumbnailFile) {
+    const thumbErr = validateThumbnailFile(params.thumbnailFile);
+    if (thumbErr) throw new Error(thumbErr);
+  }
+
+  // 1. Upload video binary to 'videos' bucket
+  params.onProgress?.('Subiendo archivo de video...');
+  const videoPath = buildSafeStoragePath(params.userId, params.videoFile, 'mp4');
+  const { error: videoUploadErr } = await supabase.storage
+    .from(STORAGE_BUCKETS.videos)
+    .upload(videoPath, params.videoFile, {
+      contentType: params.videoFile.type,
+      upsert: false,
+    });
+
+  if (videoUploadErr) {
+    throw new Error(`Error al subir el video al bucket "videos": ${videoUploadErr.message}`);
+  }
+
+  const { data: videoUrlData } = supabase.storage
+    .from(STORAGE_BUCKETS.videos)
+    .getPublicUrl(videoPath);
+
+  // 2. Upload thumbnail if selected to 'thumbnails' bucket
+  let thumbnailUrl: string | null = null;
+  if (params.thumbnailFile) {
+    params.onProgress?.('Subiendo miniatura...');
+    const thumbPath = buildSafeStoragePath(params.userId, params.thumbnailFile, 'jpg');
+    const { error: thumbUploadErr } = await supabase.storage
+      .from(STORAGE_BUCKETS.thumbnails)
+      .upload(thumbPath, params.thumbnailFile, {
+        contentType: params.thumbnailFile.type,
+        upsert: false,
+      });
+
+    if (thumbUploadErr) {
+      throw new Error(
+        `Error al subir la miniatura al bucket "thumbnails": ${thumbUploadErr.message}`
+      );
+    }
+
+    const { data: thumbUrlData } = supabase.storage
+      .from(STORAGE_BUCKETS.thumbnails)
+      .getPublicUrl(thumbPath);
+    thumbnailUrl = thumbUrlData.publicUrl;
+  }
+
+  // 3. Insert metadata row into Postgres 'videos' table
+  params.onProgress?.('Guardando información en la base de datos...');
+  const durationSeconds = parseDurationToSeconds(params.duration);
+  const { data, error: insertErr } = await supabase
+    .from('videos')
+    .insert({
+      user_id: params.userId,
+      author_name: params.authorName.trim().slice(0, 60),
+      title: params.title.trim().slice(0, 140),
+      description: params.description.trim().slice(0, 3000),
+      category: params.category,
+      duration: params.duration,
+      duration_seconds: durationSeconds,
+      video_url: videoUrlData.publicUrl,
+      thumbnail_url: thumbnailUrl,
+      accent_color: params.accentColor,
+      views: 0,
+      likes_count: 0,
+      dislikes_count: 0,
+    })
+    .select(
+      'id, user_id, author_name, title, description, category, duration, duration_seconds, video_url, thumbnail_url, accent_color, views, likes_count, dislikes_count, created_at'
+    )
+    .single();
+
+  if (insertErr) {
+    throw new Error(`Error al guardar el video en la tabla "videos": ${insertErr.message}`);
+  }
+
+  return mapVideoRow(data as SupabaseVideoRow);
+}

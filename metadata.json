@@ -1,0 +1,6 @@
+{
+  "name": "R&G Media",
+  "description": "Plataforma clásica de videos inspirada en el diseño de 2013-2015 con navegación de inicio, canales, búsqueda y reproductor interactivo.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

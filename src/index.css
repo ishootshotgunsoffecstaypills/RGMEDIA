@@ -1,0 +1,85 @@
+@import "tailwindcss";
+
+:root {
+  --rg-bg: #f1f1f1;
+  --rg-surface: #ffffff;
+  --rg-border: #e2e2e2;
+  --rg-blue: #167ac6;
+  --rg-yellow: #ffcc00;
+  --rg-yellow-dark: #a67400;
+  --rg-green: #2b9e38;
+  --rg-text: #222222;
+  --rg-muted: #767676;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--rg-bg);
+    color: var(--rg-text);
+    font-family: Arial, "Helvetica Neue", Helvetica, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button,
+  a {
+    cursor: pointer;
+  }
+}
+
+/* Classic subtle scrollbars */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: #f1f1f1;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c1c1c1;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #a8a8a8;
+}
+
+.rg-card {
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
+}
+
+.rg-classic-btn {
+  background: linear-gradient(to bottom, #fefefe 0%, #f0f0f0 100%);
+  border: 1px solid #d3d3d3;
+  color: #333333;
+}
+
+.rg-classic-btn:hover {
+  border-color: #c6c6c6;
+  background: linear-gradient(to bottom, #ffffff 0%, #e8e8e8 100%);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, 0.08);
+}
+
+@keyframes rgKenBurns {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  50% {
+    transform: scale(1.06) translate3d(-1.5%, -1%, 0);
+  }
+  100% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.rg-playing-motion {
+  animation: rgKenBurns 22s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rg-playing-motion {
+    animation: none;
+  }
+}
